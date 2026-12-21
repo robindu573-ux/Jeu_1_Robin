@@ -8,8 +8,10 @@ export const ZONES: { max: number; name: string; table: [Catch, number][] }[] = 
     [{ id: 'fish', name: 'Maquereau', weight: 0.7, fight: 0.8 }, 5], [{ id: 'scrap', name: 'Tôle rouillée', weight: 1.1, fight: 0.15 }, 3], [{ id: 'plastic', name: 'Bidon', weight: 0.5, fight: 0.1 }, 2]] },
   { max: 38, name: 'Zone crépusculaire', table: [
     [{ id: 'fish', name: 'Thon obèse', weight: 1.3, fight: 1.2 }, 4], [{ id: 'gear', name: 'Pièce mécanique', weight: 1.2, fight: 0.2 }, 4], [{ id: 'crystal', name: 'Cristal abyssal', weight: 1.0, fight: 0.3 }, 1]] },
-  { max: 999, name: 'Zone abyssale', table: [
-    [{ id: 'rarefish', name: 'Régalec abyssal', weight: 1.7, fight: 1.7 }, 3], [{ id: 'relic', name: 'Relique engloutie', weight: 1.5, fight: 0.35 }, 2], [{ id: 'crystal', name: 'Cristal abyssal', weight: 1.1, fight: 0.3 }, 3], [{ id: 'gear', name: 'Turbine', weight: 1.6, fight: 0.25 }, 2]] },
+  { max: 62, name: 'Zone abyssale', table: [
+    [{ id: 'rarefish', name: 'Régalec abyssal', weight: 1.7, fight: 1.7 }, 3], [{ id: 'relic', name: 'Relique engloutie', weight: 1.5, fight: 0.35 }, 2], [{ id: 'crystal', name: 'Cristal abyssal', weight: 1.1, fight: 0.3 }, 3], [{ id: 'gear', name: 'Turbine', weight: 1.6, fight: 0.25 }, 2], [{ id: 'titanium', name: 'Nodule de titane', weight: 1.5, fight: 0.2 }, 3]] },
+  { max: 999, name: 'Fosse hadale', table: [
+    [{ id: 'rarefish', name: 'Grandgousier', weight: 1.9, fight: 2.1 }, 4], [{ id: 'data', name: 'Boîte noire', weight: 1.4, fight: 0.4 }, 3], [{ id: 'relic', name: 'Idole engloutie', weight: 1.8, fight: 0.4 }, 2], [{ id: 'titanium', name: 'Plaque de titane', weight: 2, fight: 0.3 }, 3]] },
 ];
 export const zoneAt = (d: number) => ZONES.find((z) => d <= z.max)!;
 export type FishState = 'idle' | 'lowering' | 'waiting' | 'bite' | 'reeling';
@@ -22,6 +24,8 @@ export class Winch {
   catch: Catch | null = null;
   /** Bonus de proximité d'un banc 0..1 */
   luck = 0;
+  /** Tolérance du câble à la surtension (amélioration). */
+  strength = 1;
   private t = 0; private over = 0; private slack = 0; private surge = 0; private surgeT = 0; private drive = 0;
   constructor(private rng = new Rng((Math.random() * 1e9) | 0)) {}
   start(maxDepth: number) { this.state = 'lowering'; this.depth = 1; this.maxDepth = maxDepth; this.tension = 0; this.catch = null; this.drive = 0; }
@@ -62,7 +66,7 @@ export class Winch {
         this.depth = Math.min(this.depth, this.maxDepth);
         this.over = this.tension > 0.95 ? this.over + dt : Math.max(0, this.over - dt * 2);
         this.slack = this.tension < 0.13 ? this.slack + dt : 0;
-        if (this.over > 0.55) { this.stop(); return 'snapped'; }
+        if (this.over > 0.55 * this.strength) { this.stop(); return 'snapped'; }
         if (this.slack > 2.2 && c.fight > 0.5) { this.stop(); return 'escaped'; }
         if (this.depth <= 0.8) { this.state = 'idle'; this.depth = 0; this.tension = 0; return 'landed'; }
         return null;

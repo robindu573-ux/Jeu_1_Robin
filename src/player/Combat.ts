@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Game } from '../Game';
 import { model } from '../core/Assets';
 
-export type HitKind = 'harpoon' | 'plasma' | 'knife' | 'bolt' | 'turret';
+export type HitKind = 'harpoon' | 'plasma' | 'knife' | 'bolt' | 'turret' | 'scatter' | 'torpedo';
 export interface Target { pos: THREE.Vector3; radius: number; alive: boolean; team: 'foe' | 'friend' | 'prop'; hurt(dmg: number, kind: HitKind, at: THREE.Vector3, dir: THREE.Vector3): void; }
 interface Shot { kind: HitKind; o: THREE.Object3D; p: THREE.Vector3; v: THREE.Vector3; dmg: number; life: number; foe: boolean; trail: number; }
 
@@ -16,15 +16,15 @@ export class Combat {
   targets = new Set<Target>();
   private shots: Shot[] = [];
   private stuck: { o: THREE.Object3D; t: number }[] = [];
-  private proto = { plasma: glow(0x3fd8ff, 7, 0.035, 0.34), bolt: glow(0xff4a1c, 7, 0.05, 0.3), turret: glow(0x6ff0ff, 6, 0.045, 0.6) };
+  private proto = { plasma: glow(0x3fd8ff, 7, 0.035, 0.34), bolt: glow(0xff4a1c, 7, 0.05, 0.3), turret: glow(0x6ff0ff, 6, 0.045, 0.6), scatter: glow(0xffc060, 6, 0.016, 0.16) };
   private d = new THREE.Vector3(); private c = new THREE.Vector3();
   constructor(private g: Game) {}
 
   fire(kind: HitKind, p: THREE.Vector3, dir: THREE.Vector3, speed: number, dmg: number, foe = false) {
-    const o = kind === 'harpoon' ? model('harpoon_bolt') : this.proto[kind as 'plasma'].clone();
+    const solid = kind === 'harpoon' || kind === 'torpedo', o = solid ? model(kind === 'harpoon' ? 'harpoon_bolt' : 'torp') : this.proto[kind as 'plasma'].clone();
     o.traverse((c) => (c.castShadow = false));
     o.position.copy(p); o.lookAt(p.clone().sub(dir));
-    if (kind !== 'harpoon') o.lookAt(p.clone().add(dir));
+    if (!solid) o.lookAt(p.clone().add(dir));
     this.g.scene.add(o);
     this.shots.push({ kind, o, p: p.clone(), v: dir.clone().multiplyScalar(speed), dmg, life: 4, foe, trail: 0 });
   }
@@ -52,6 +52,8 @@ export class Combat {
       s.life -= dt;
       const wet = g.isWet(s.p);
       if (s.kind === 'harpoon') { s.v.y -= (wet ? 1.6 : 7) * dt; s.v.multiplyScalar(Math.exp(-(wet ? 0.55 : 0.05) * dt)); s.o.lookAt(s.p.clone().sub(s.v)); }
+      else if (s.kind === 'torpedo') { s.v.y -= (wet ? 0 : 4) * dt; s.o.lookAt(s.p.clone().sub(s.v)); s.o.rotateZ(s.life * 9); }
+      else if (s.kind === 'scatter') s.dmg *= Math.exp(-(wet ? 5 : 3.2) * dt); // efficace de près seulement
       else if (wet && s.kind === 'plasma') s.dmg *= Math.exp(-1.4 * dt); // le plasma se dissipe dans l'eau
       const sp = s.v.length(), len = sp * dt;
       this.d.copy(s.v).divideScalar(sp || 1);
@@ -67,9 +69,11 @@ export class Combat {
       if ((s.trail -= len) < 0) {
         s.trail = 0.9;
         if (s.kind === 'harpoon') { if (wet) g.fx.bubbles(s.p, 2, 0.08); }
-        else g.fx.emit(0, s.p, new THREE.Vector3(), { life: 0.16, size: 0.22, color: s.foe ? [1, 0.25, 0.08] : [0.2, 0.75, 1], a: 0.6 });
+        else if (s.kind === 'torpedo') { if (wet) g.fx.bubbles(s.p, 4, 0.12); else g.fx.smoke(s.p, 1, 0.1, [0.6, 0.6, 0.6]); }
+        else if (s.kind !== 'scatter') g.fx.emit(0, s.p, new THREE.Vector3(), { life: 0.16, size: 0.22, color: s.foe ? [1, 0.25, 0.08] : [0.2, 0.75, 1], a: 0.6 });
       }
-      const col: [number, number, number] = s.kind === 'harpoon' ? [1, 0.75, 0.4] : s.foe ? [1, 0.35, 0.12] : [0.35, 0.85, 1];
+      const col: [number, number, number] = s.kind === 'harpoon' || s.kind === 'scatter' ? [1, 0.75, 0.4] : s.foe ? [1, 0.35, 0.12] : [0.35, 0.85, 1];
+      if (s.kind === 'torpedo' && (hit || w || s.life <= 0)) { this.blast(s.p, s.dmg, this.d); s.o.removeFromParent(); return false; }
       if (hit) {
         const own = hit.team === 'prop' || s.foe;
         hit.hurt(s.dmg, s.kind, s.p, this.d);
@@ -86,6 +90,16 @@ export class Combat {
       return true;
     });
     this.stuck = this.stuck.filter((k) => { if ((k.t -= dt) > 0) return true; g.scene.remove(k.o); return false; });
+  }
+  /** Explosion : dégâts décroissants sur 5 m, derrière un mur on est à l'abri. */
+  private blast(p: THREE.Vector3, dmg: number, dir: THREE.Vector3) {
+    const g = this.g, R = 5, o = p.clone().addScaledVector(dir, -0.3);
+    g.fx.explosion(p, g.isWet(p), 1.5); g.audio.play('explode', g.falloff(p)); g.player.shake = Math.min(1, g.player.shake + 0.7 * g.falloff(p));
+    for (const t of [...this.targets]) {
+      if (!t.alive || (t.team === 'friend' && t !== g.player.target)) continue;
+      const v = t.pos.clone().sub(o), l = Math.max(0, v.length() - t.radius); if (l > R || (l > 1.2 && t.team !== 'prop' && !g.phys.clear(o, t.pos))) continue;
+      const k = 1 - (l / R) * 0.75; t.hurt(t === g.player.target ? dmg * k * 0.16 : dmg * k, 'torpedo', t.pos.clone(), v.normalize());
+    }
   }
   reset() { for (const s of [...this.shots, ...this.stuck]) g_remove(s.o); this.shots = []; this.stuck = []; }
 }

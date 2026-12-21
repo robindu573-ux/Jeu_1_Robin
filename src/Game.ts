@@ -3,11 +3,11 @@ import { AudioSys } from './core/Audio';
 import { kelpUniforms, model, shared } from './core/Assets';
 import { box, ColliderSet, Physics } from './core/Collision';
 import { Input } from './core/Input';
-import { clamp, damp, lerp } from './core/util';
+import { clamp, damp, lerp, Rng } from './core/util';
 import { env } from './render/glsl';
 import { Pipeline } from './render/Pipeline';
 import { Fauna } from './world/Fauna';
-import { SITES, type Site, type Theme } from './world/layout';
+import { SITES, type Site } from './world/layout';
 import { Ocean } from './world/Ocean';
 import { Particles } from './world/Particles';
 import { Pickups } from './world/Pickups';
@@ -16,31 +16,45 @@ import { Terrain } from './world/Terrain';
 import { Combat, type Target } from './player/Combat';
 import { Player } from './player/Player';
 import { Weapons, WEAPONS, type WeaponId } from './player/Weapons';
-import { Enemy, type EnemyKind, type Nav } from './enemies/Enemy';
-import { Dungeon, type Lamp, type SiteState } from './dungeon/Dungeon';
+import { Enemy, type EnemyKind, type Nav, type Threat } from './enemies/Enemy';
+import { Dungeon, newSite, type Lamp, type SiteState } from './dungeon/Dungeon';
 import { Boat } from './boat/Boat';
 import { Base } from './base/Base';
 import type { Dir, MachineType } from './base/factory';
 import { Hud } from './ui/Hud';
-import { Inventory, ITEMS, RECIPES, type ItemId, type Stock, type Upgrades } from './items';
+import { entries, Inventory, itemIcon, ITEMS, type ItemId, type Stock } from './items';
+import { contractHave, makeContract, newStats, newUpgrades, recipe, recipeCost, recipeTier, TIERS, type Contract } from './progress';
 
-export interface Interactable { pos: THREE.Vector3; r: number; label: () => string | null; use: () => void; }
+export interface Interactable { pos: THREE.Vector3; r: number; label: () => string | null; use: () => void; /** Action secondaire, touche G. */ alt?: () => void; }
 type Mode = 'ocean' | 'dungeon';
 const SAVE = 'deepdrift.save.v1', OPTS = 'deepdrift.opts.v1';
 const store = { get(k: string) { try { return JSON.parse(localStorage.getItem(k) ?? 'null'); } catch { return null; } }, set(k: string, v: unknown) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* stockage indisponible */ } }, del(k: string) { try { localStorage.removeItem(k); } catch { /* idem */ } } };
 const ABSORB: [number, number, number] = [0.15, 0.046, 0.034];
 const FLIP = new THREE.Vector3();
 
+const RESEARCH = '[Tab], onglet Recherche';
 const GOALS: { text: string; done: (g: Game) => boolean }[] = [
   { text: 'Récupérez 5 débris flottants autour de la base (sautez à l’eau, nagez dessus)', done: (g) => g.pickups.collected >= 5 },
-  { text: 'Construisez une fonderie-recycleur [B] et obtenez un lingot d’acier', done: (g) => g.inv.count('ingot') > 0 || g.flags.has('ingot') },
+  { text: 'Construisez une fonderie [B], chargez-la et obtenez un lingot d’acier', done: (g) => g.inv.seen('ingot') },
+  { text: `Réunissez de quoi débloquer le palier 2 : ${RESEARCH}`, done: (g) => g.tier >= 2 },
   { text: 'Prenez la barre du bateau et lancez une impulsion sonar [V]', done: (g) => g.flags.has('sonar') },
   { text: 'Utilisez le treuil à l’arrière du bateau et remontez une prise', done: (g) => g.stats.caught > 0 },
-  { text: 'Rejoignez l’épave du Kraken Noir (losange le plus proche au sonar) et plongez jusqu’au sas', done: (g) => g.dungeon?.site.id === 'wreck' || g.sites.wreck.cleared },
-  { text: 'Épave : trouvez la carte d’accès, battez le gardien, sécurisez le réacteur', done: (g) => g.sites.wreck.cleared },
-  { text: 'Bunker Hadal-7, 44 m de fond : fabriquez une bouteille d’oxygène et neutralisez la sentinelle', done: (g) => g.sites.bunker.cleared },
-  { text: 'Fabriquez la combinaison abyssale (relique du bunker ou pêche profonde)', done: (g) => g.upgrades.suit > 0 },
-  { text: 'Temple Abyssal, 68 m de fond : sécurisez le dernier réacteur', done: (g) => g.sites.temple.cleared },
+  { text: 'Rejoignez l’épave du Kraken Noir (losange au sonar) et plongez jusqu’au sas', done: (g) => g.dungeon?.site.id === 'wreck' || g.sites.wreck.won },
+  { text: 'Épave : trouvez la carte d’accès, battez le gardien, sécurisez le réacteur', done: (g) => g.sites.wreck.won },
+  { text: `Débloquez le palier 3 pour accéder à l’électronique : ${RESEARCH}`, done: (g) => g.tier >= 3 },
+  { text: 'Construisez un assembleur [B] et produisez un servomoteur', done: (g) => g.inv.seen('servo') },
+  { text: 'Bunker Hadal-7, 44 m de fond : fabriquez une bouteille d’oxygène et neutralisez la sentinelle', done: (g) => g.sites.bunker.won },
+  { text: 'Honorez un contrat pour gagner des fragments de données : [Tab], onglet Contrats', done: (g) => g.stats.contracts > 0 || g.tier >= 4 },
+  { text: `Débloquez le palier 4 : ${RESEARCH}`, done: (g) => g.tier >= 4 },
+  { text: 'Pétrolier Meridian, 52 m de fond, au nord-ouest : sécurisez son réacteur', done: (g) => g.sites.tanker.won },
+  { text: 'Fabriquez la combinaison abyssale pour descendre sous 55 m', done: (g) => g.upgrades.suit > 0 },
+  { text: 'Forez du titane et débloquez le palier 5', done: (g) => g.tier >= 5 },
+  { text: 'Temple Abyssal, 68 m de fond : sécurisez son réacteur', done: (g) => g.sites.temple.won },
+  { text: 'Automatisez l’alliage abyssal et débloquez le palier 6', done: (g) => g.tier >= 6 },
+  { text: 'Station Hadal-9, 82 m de fond : abattez la Sentinelle Alpha', done: (g) => g.sites.station.won },
+  { text: 'Débloquez le palier 7, le Protocole Hadal', done: (g) => g.tier >= 7 },
+  { text: 'Forgez la clé du Nexus et améliorez la combinaison pour 105 m', done: (g) => g.upgrades.key > 0 && g.upgrades.suit > 1 },
+  { text: 'Nexus Noyé : éteignez le cœur du réseau corrompu', done: (g) => g.sites.nexus.won },
 ];
 
 export class Game {
@@ -50,11 +64,13 @@ export class Game {
   audio = new AudioSys(); input: Input; phys = new Physics(); fx = new Particles();
   sky: Sky; ocean = new Ocean(); terrain: Terrain; fauna: Fauna; pickups: Pickups;
   combat: Combat; player: Player; weapons: Weapons; boat: Boat; base: Base; ui: Hud;
-  inv = new Inventory(); upgrades: Upgrades = { o2: 0, suit: 0, power: 0 };
-  sites: Record<Theme, SiteState>; dungeon: Dungeon | null = null; visited = new Set<number>();
+  inv = new Inventory(); upgrades = newUpgrades();
+  /** Palier de recherche atteint (1 à 7). */
+  tier = 1; contracts: Contract[] = []; private rng = new Rng((Math.random() * 1e9) | 0); private siteThreat: Threat | null = null;
+  sites: Record<string, SiteState> = Object.fromEntries(SITES.map((s) => [s.id, newSite()])); dungeon: Dungeon | null = null; visited = new Set<number>();
   enemies: Enemy[] = [];
   mode: Mode = 'ocean'; time = 0; paused = true; ping = 0; torchOn = false;
-  stats = { kills: 0, caught: 0, built: 0 }; flags = new Set<string>(); goal = 0;
+  stats = newStats(); flags = new Set<string>(); goal = 0;
   quality = 2; volume = 0.7; hasSave = false;
   private interBy: Record<Mode, Interactable[]> = { ocean: [], dungeon: [] };
   private worldSets: ColliderSet[] = []; private worldGround: (x: number, z: number) => number;
@@ -84,17 +100,17 @@ export class Game {
     this.combat = new Combat(this); this.splitTargets();
     this.player = new Player(this); this.weapons = new Weapons(this);
     this.pickups = new Pickups(this);
-    this.sites = { wreck: { looted: new Set(), key: false, cleared: false }, bunker: { looted: new Set(), key: false, cleared: false }, temple: { looted: new Set(), key: false, cleared: false } };
     this.base = new Base(this);
     this.boat = new Boat(this, new THREE.Vector3(11.1, 0, 1), 0);
     for (const s of SITES) this.buildSite(s);
     this.worldSets = this.phys.sets; this.worldGround = this.phys.ground;
     this.interactables.push({ pos: new THREE.Vector3(), r: 0, label: () => null, use: () => {} });
     this.oceanLamps.push({ pos: this.base.lampPos, phase: 0, kind: 'steady', color: new THREE.Color(1, 0.86, 0.66), power: 16 }, { pos: new THREE.Vector3(-6, 3.4, -2.6), phase: 2, kind: 'steady', color: new THREE.Color(1, 0.6, 0.25), power: 14 });
-    this.inv.onAdd = (id, n) => { if (id === 'ingot') this.flags.add('ingot'); this.ui.toast(`+${n} ${ITEMS[id].name}`); };
+    this.inv.onAdd = (id, n) => this.ui.toast(`+${n} ${ITEMS[id].name}`, '', itemIcon(id));
     this.input.onUnlock = () => { if (!this.paused && !this.ui.blocking && this.player.alive) this.pause(); };
     const o = store.get(OPTS); if (o) { this.quality = o.q ?? 2; this.volume = o.v ?? 0.7; this.player.sens = o.s ?? 0.0021; }
-    this.startStock(); this.load();
+    this.startStock(); this.load(); this.fillContracts();
+    while (this.goal < GOALS.length && GOALS[this.goal].done(this)) this.goal++;
     this.player.teleport(this.base.spawnPoint, -2.2); this.player.hp = this.player.maxHp; this.player.o2 = this.player.maxO2;
     this.setQuality(this.quality); this.audio.setVolume(this.volume);
     addEventListener('resize', () => this.resize()); addEventListener('beforeunload', () => this.save());
@@ -112,28 +128,33 @@ export class Game {
   private addToBoth: (t: Target) => void = () => {}; private clearDungeonTargets = () => {};
   get interactables() { return this.interBy[this.mode]; }
   set interactables(v: Interactable[]) { this.interBy[this.mode] = v; }
-  get power() { return 1 + this.upgrades.power * 0.3; }
+  get power() { return (1 + this.upgrades.power * 0.3) * (1 + this.upgrades.mastery * 0.04); }
+  /** Robustesse des ennemis à faire apparaître : site en cours, ou palier en mer. */
+  get threat(): Threat { return this.siteThreat ?? { hp: 1 + (this.tier - 1) * 0.12, dmg: 1 + (this.tier - 1) * 0.06 }; }
 
   private buildSite(s: Site) {
     const o = new THREE.Group(); o.add(model(s.model)); o.position.set(s.x, s.y, s.z); o.rotation.y = s.yaw;
     const h = model('hatch'); h.position.set(...s.hatch); h.rotation.y = s.hatchYaw; o.add(h);
     const cs = new ColliderSet(); cs.pos.set(s.x, s.y, s.z); cs.yaw = s.yaw; cs.radius = 45; cs.sync();
     const B = (cx: number, cy: number, cz: number, sx: number, sy: number, sz: number) => cs.boxes.push(box(cx, cy, cz, sx, sy, sz));
-    if (s.id === 'wreck') {
+    if (s.theme === 'wreck') {
       for (const sx of [-1, 1]) { const w = model('w_wall'); w.position.set(sx * 3.5, -0.6, 3.5); w.rotation.y = Math.PI; o.add(w); }
       B(0, 0.4, 13.5, 8.8, 6.6, 19.6); B(-1, 6, 17, 6.5, 5, 7.5); B(4.5, 0, -17, 7.5, 7, 17);
     }
-    if (s.id === 'bunker') { B(0, 2, 0, 15, 5, 15); B(0, 2, 8.4, 5.6, 5, 6); for (const x of [-3.4, 3.4]) B(x, 1.2, 13, 0.7, 3.4, 6); }
-    if (s.id === 'temple') { for (let i = 0; i < 6; i++) { const w = 24 - i * 3.6; B(0, i * 1.8 - 0.4, 0, w, 2, w); } B(0, 2.8, 9.2, 7.6, 7, 8.6); for (let i = 0; i < 6; i++) for (const x of [-6, 6]) B(x, 2, 14 + i * 4, 1.5, 7, 1.5); }
+    if (s.theme === 'bunker') { B(0, 2, 0, 15, 5, 15); B(0, 2, 8.4, 5.6, 5, 6); for (const x of [-3.4, 3.4]) B(x, 1.2, 13, 0.7, 3.4, 6); }
+    if (s.theme === 'temple') { for (let i = 0; i < 6; i++) { const w = 24 - i * 3.6; B(0, i * 1.8 - 0.4, 0, w, 2, w); } B(0, 2.8, 9.2, 7.6, 7, 8.6); for (let i = 0; i < 6; i++) for (const x of [-6, 6]) B(x, 2, 14 + i * 4, 1.5, 7, 1.5); }
     this.phys.sets.push(cs); this.world.add(o); o.updateMatrixWorld(true);
     const f = new THREE.Vector3(0, 1.6, 0.6), p = h.localToWorld(f.clone()), out = h.localToWorld(new THREE.Vector3(0, 0.8, 3.2));
-    this.interactables.push({ pos: p, r: 4.2, label: () => `Entrer — ${s.name}`, use: () => this.enterDungeon(s, out) });
+    this.interactables.push({ pos: p, r: 4.2, label: () => { const q = this.sites[s.id]; return s.id === 'nexus' && !this.upgrades.key ? 'Sas scellé — clé du Nexus requise' : q.cleared ? `Replonger — ${s.name}, corruption ${q.level + 1} (plus dur, meilleur butin)` : `Entrer — ${s.name}${q.level ? `, corruption ${q.level}` : ''}`; }, use: () => this.enterDungeon(s, out) });
     this.oceanLamps.push({ pos: h.localToWorld(new THREE.Vector3(0, 3, 1.4)), phase: 0, kind: 'steady', color: new THREE.Color(0.35, 1, 0.6), power: 34 });
   }
 
   // ------------------------------------------------------------------ états
   private transition(fn: () => void) { if (this.onFade) return; this.fadeTo = 1; this.onFade = fn; }
   enterDungeon(s: Site, out: THREE.Vector3) {
+    if (s.id === 'nexus' && !this.upgrades.key) { this.audio.play('locked'); return; }
+    if (this.onFade) return;
+    const q = this.sites[s.id]; if (q.cleared) this.sites[s.id] = { ...newSite(), level: q.level + 1, won: true };
     this.audio.play('door');
     this.transition(() => this.loadDungeon(s, out));
   }
@@ -142,6 +163,7 @@ export class Game {
     for (const e of this.enemies) e.dispose(); this.enemies = [];
     this.combat.reset(); this.mode = 'dungeon'; this.clearDungeonTargets(); this.visited.clear();
     this.world.visible = this.base.group.visible = this.sky.dome.visible = this.ocean.mesh.visible = false; this.boat.setVisible(false);
+    const lv = this.sites[s.id].level; this.siteThreat = { hp: s.diff * (1 + lv * 0.25), dmg: 1 + (s.diff - 1) * 0.35 + lv * 0.1 };
     this.dungeon = new Dungeon(this, s, this.sites[s.id]);
     this.phys.sets = [this.dungeon.cols]; this.phys.ground = () => -Infinity;
     this.player.teleport(this.dungeon.spawn, 0); this.player.o2 = this.player.maxO2;
@@ -155,7 +177,7 @@ export class Game {
     if (!this.dungeon) return;
     for (const e of this.enemies) e.dispose(); this.enemies = [];
     this.combat.reset(); this.pickups.clearDungeon(); this.dungeon.dispose(); this.dungeon = null; this.clearDungeonTargets();
-    this.mode = 'ocean'; this.phys.sets = this.worldSets; this.phys.ground = this.worldGround;
+    this.siteThreat = null; this.mode = 'ocean'; this.phys.sets = this.worldSets; this.phys.ground = this.worldGround;
     this.world.visible = this.base.group.visible = this.sky.dome.visible = this.ocean.mesh.visible = true; this.boat.setVisible(true);
     this.sky.sun.shadow.autoUpdate = true; env.uAbsorb.value.set(...ABSORB);
     for (const p of this.pool) p.lamp = null;
@@ -165,8 +187,9 @@ export class Game {
   }
   secure(d: Dungeon) {
     d.secured(); this.audio.play('loot'); this.audio.play('explode', 0.6); this.player.shake = 1;
-    this.inv.add('core'); this.inv.add('relic'); this.ui.toast(`${d.site.name} : réacteur sécurisé`, 'good'); this.save();
-    if (SITES.every((s) => this.sites[s.id].cleared) && !this.flags.has('end')) { this.flags.add('end'); setTimeout(() => { this.paused = true; this.input.release(); this.ui.menu('end'); }, 3500); }
+    d.state.won = true; this.stats.cleared++;
+    this.inv.add('core'); this.inv.add('relic'); this.inv.add('data', 4 + Math.floor(d.site.tier / 2) + d.state.level * 2); this.ui.toast(`${d.site.name} : réacteur sécurisé`, 'good'); this.save();
+    if (this.sites.nexus.won && !this.flags.has('end')) { this.flags.add('end'); setTimeout(() => { this.paused = true; this.input.release(); this.ui.menu('end'); }, 3500); }
   }
   spawn(k: EnemyKind, p: THREE.Vector3, nav: Nav | null) { const e = new Enemy(this, k, p); e.nav = nav; this.enemies.push(e); return e; }
   alertNearby(p: THREE.Vector3, r: number) { for (const e of this.enemies) if (e.alive && !e.c.boss && e.state === 'patrol' && e.pos.distanceTo(p) < r) e.state = 'search', e['last'].copy(p); }
@@ -185,23 +208,40 @@ export class Game {
   respawn() {
     if (this.dungeon) this.exitDungeon();
     const p = this.player;
-    for (const k of ['scrap', 'plastic', 'gear', 'ingot', 'polymer', 'circuit', 'crystal'] as ItemId[]) this.inv.items[k] = Math.ceil(this.inv.count(k) * 0.75);
+    for (const k of ['scrap', 'plastic', 'gear', 'ingot', 'polymer', 'circuit', 'crystal', 'titanium', 'servo', 'battery', 'alloy'] as ItemId[]) this.inv.items[k] = Math.ceil(this.inv.count(k) * 0.9);
     p.alive = true; p.hp = p.maxHp; p.o2 = p.maxO2; p.energy = 100; p.hurtFx = 0;
     p.teleport(this.base.spawnPoint, -2.2);
     for (const e of this.enemies) e.dispose(); this.enemies = [];
     if (this.boat.pos.length() > 60) { this.boat.set.pos.set(11.1, 0, 1); this.boat.set.yaw = 0; this.boat.speed = 0; } this.boat.set.sync();
   }
   sleep() { this.transition(() => { const n = (24 - this.sky.hour + 7) % 24; for (let i = 0; i < Math.min(240, n * 20); i++) this.base.factory.tick(0.5); this.sky.hour = 7; this.day++; this.player.hp = this.player.maxHp; for (const e of this.enemies) e.dispose(); this.enemies = []; this.save(); }); }
-  craft(id: string) {
-    const r = RECIPES.find((x) => x.id === id)!;
-    if (r.upgrade && this.upgrades[r.upgrade] >= (r.max ?? 1)) return;
-    if (!this.inv.take(r.cost)) return;
-    if (r.gives) for (const [k, n] of Object.entries(r.gives)) this.inv.add(k as ItemId, n!);
-    if (r.upgrade) { this.upgrades[r.upgrade]++; this.ui.toast(`${r.name} équipée`, 'good'); if (r.upgrade === 'suit') this.player.hp += 50; }
-    this.audio.play('build');
+  craft(id: string, times = 1) {
+    const r = recipe(id);
+    for (let k = 0; k < times; k++) {
+      const lv = r.upgrade ? this.upgrades[r.upgrade] : 0;
+      if ((r.max && lv >= r.max) || (r.weapon && this.weapons.owned.has(r.weapon)) || recipeTier(r, lv) > this.tier || !this.inv.take(recipeCost(r, lv))) return;
+      if (r.gives) for (const [i, n] of entries(r.gives)) this.inv.add(i, n);
+      if (r.upgrade) { this.upgrades[r.upgrade]++; this.ui.toast(`${r.name}${(r.max ?? 1) > 1 ? ` niveau ${lv + 1}` : ''}`, 'good', r.icon); if (r.upgrade === 'suit') this.player.hp += 50; }
+      if (r.weapon) { this.weapons.owned.add(r.weapon); this.inv.add(r.weapon === 'scatter' ? 'shell' : 'torp', 3); this.ui.toast(`${r.name} : touche ${r.weapon === 'scatter' ? 4 : 5}`, 'good', r.icon); }
+      this.audio.play('build');
+    }
   }
+  // ------------------------------------------------------------------ progression
+  siteWon(id?: string) { return !id || this.sites[id].won; }
+  canResearch() { const t = TIERS[this.tier]; return !!t && this.siteWon(t.site) && this.inv.has(t.cost); }
+  research() {
+    if (!this.canResearch() || !this.inv.take(TIERS[this.tier].cost)) return false;
+    this.tier++; this.audio.play('loot'); this.audio.play('build'); this.fillContracts(); this.save(); return true;
+  }
+  private fillContracts() { while (this.contracts.length < 3) this.contracts.push(makeContract(this.rng, this.tier, this.stats, this.contracts)); }
+  contractDone(c: Contract) { return contractHave(c, this.stats, (id) => this.inv.count(id)) >= c.n; }
+  claim(i: number) {
+    const c = this.contracts[i]; if (!c || !this.contractDone(c) || (c.item && !this.inv.take({ [c.item]: c.n }))) return;
+    this.stats.contracts++; for (const [k, n] of entries(c.reward)) this.inv.add(k, n); this.audio.play('loot'); this.swapContract(i); this.save();
+  }
+  swapContract(i: number) { const rest = this.contracts.filter((_, k) => k !== i); this.contracts[i] = makeContract(this.rng, this.tier, this.stats, [...rest, this.contracts[i]]); }
   consume(id: ItemId) { const h = { medkit: 50, fish: 20, rarefish: 60 }[id as string]; if (!h || this.player.hp >= this.player.maxHp || !this.inv.take({ [id]: 1 })) return; this.player.hp = Math.min(this.player.maxHp, this.player.hp + h); this.audio.play('pickup'); }
-  goalText() { return this.goal < GOALS.length ? GOALS[this.goal].text : 'Explorez librement : pêche abyssale, base, récolte'; }
+  goalText() { return this.goal < GOALS.length ? GOALS[this.goal].text : 'Le réseau est éteint. Replongez dans les ruines corrompues, honorez des contrats, poussez la maîtrise'; }
 
   // ------------------------------------------------------------------ réglages & sauvegarde
   setQuality(q: number) { this.quality = q; this.pipe.scale = [0.62, 0.85, 1][q]; this.pipe.rays = q > 0; this.resize(); this.saveOpts(); }
@@ -218,8 +258,8 @@ export class Game {
     this.hasSave = true;
     const b = this.base;
     store.set(SAVE, {
-      inv: this.inv.items, up: this.upgrades, own: [...this.weapons.owned], mag: this.weapons.mag, hour: this.sky.hour, goal: this.goal, flags: [...this.flags], stats: this.stats, col: this.pickups.collected,
-      boat: [this.boat.pos.x, this.boat.pos.z, this.boat.yaw], tiles: [...b.tiles], sites: Object.fromEntries(SITES.map((s) => [s.id, { l: [...this.sites[s.id].looted], k: this.sites[s.id].key, c: this.sites[s.id].cleared }])),
+      inv: this.inv.items, up: this.upgrades, tier: this.tier, con: this.contracts, own: [...this.weapons.owned], mag: this.weapons.mag, hour: this.sky.hour, goal: this.goal, flags: [...this.flags], stats: this.stats, col: this.pickups.collected,
+      boat: [this.boat.pos.x, this.boat.pos.z, this.boat.yaw], tiles: [...b.tiles], sites: Object.fromEntries(SITES.map((s) => [s.id, { l: [...this.sites[s.id].looted], k: this.sites[s.id].key, c: this.sites[s.id].cleared, v: this.sites[s.id].level, w: this.sites[s.id].won }])),
       mach: [...b.factory.grid.values()].map((m) => ({ y: m.type, x: m.x, z: m.z, d: m.dir, b: m.buf, f: m.filter, c: m.cores, h: m.hp })),
     });
     this.saveOpts();
@@ -227,9 +267,11 @@ export class Game {
   private load() {
     const s = store.get(SAVE); if (!s) return;
     try {
-      this.inv.items = s.inv; this.upgrades = s.up; this.weapons.owned = new Set(s.own as WeaponId[]); this.weapons.mag = s.mag; this.sky.hour = s.hour; this.goal = s.goal; this.flags = new Set(s.flags); this.stats = s.stats; this.pickups.collected = s.col;
+      this.inv.items = s.inv; Object.assign(this.upgrades, s.up); this.weapons.owned = new Set(s.own as WeaponId[]); Object.assign(this.weapons.mag, s.mag); this.sky.hour = s.hour; this.flags = new Set(s.flags); Object.assign(this.stats, s.stats); this.pickups.collected = s.col;
       this.boat.set.pos.set(s.boat[0], 0, s.boat[1]); this.boat.set.yaw = s.boat[2]; this.boat.set.sync();
-      for (const k of SITES) { const q = s.sites[k.id]; this.sites[k.id] = { looted: new Set(q.l), key: q.k, cleared: q.c }; }
+      for (const k of SITES) { const q = s.sites[k.id]; if (q) this.sites[k.id] = { looted: new Set(q.l), key: q.k, cleared: q.c, level: q.v ?? 0, won: q.w ?? q.c }; }
+      // sauvegarde d'avant les paliers : on déduit le palier des ruines déjà sécurisées
+      const S = this.sites; this.tier = s.tier ?? (S.bunker.won ? 4 : S.wreck.won ? 3 : s.stats.built > 1 ? 2 : 1); this.contracts = s.con ?? [];
       for (const m of [...this.base.factory.grid.values()]) this.base.remove(m);
       this.base.tiles = new Set(s.tiles); this.base['rebuildDeck']();
       for (const m of s.mach as { y: MachineType; x: number; z: number; d: Dir; b: Stock; f: ItemId; c: number; h: number }[]) { const n = this.base.add(m.y, m.x, m.z, m.d); if (n) Object.assign(n, { buf: m.b, filter: m.f, cores: m.c, hp: m.h }); }
@@ -280,6 +322,7 @@ export class Game {
           const s = v.dot(d) / l + (l < 1 ? 0.3 : 0) - l * 0.02;
           if (s > bs) { const t = it.label(); if (t) { bs = s; best = it; txt = t; } }
         }
+        if (best?.alt && i.hit('KeyG')) best.alt();
         if (best && i.hit('KeyE')) { best.use(); txt = null; }
       }
     }
@@ -300,8 +343,8 @@ export class Game {
     if (this.sky.hour < 1 && this.raidNight === this.day) this.day++;
     if (this.sky.night > 0.8 && this.sky.hour > 20.5 && this.raidNight !== this.day && atBase && this.stats.built >= 2) {
       this.raidNight = this.day; this.ui.toast('Drones corrompus en approche !', 'warn'); this.audio.play('alert');
-      const n = Math.min(7, 2 + Math.floor(this.stats.built / 5)), a = Math.random() * 6.28, m = this.base.machineTargets();
-      for (let i = 0; i < n; i++) { const e = this.spawn('drone', new THREE.Vector3(Math.cos(a + i * 0.12) * 62, 7 + i * 0.7, Math.sin(a + i * 0.12) * 62), null); e.prey = m[Math.floor(Math.random() * m.length)] ?? null; e.provoke(); }
+      const n = Math.min(10, 2 + Math.floor(this.stats.built / 6) + Math.floor(this.tier / 2)), a = Math.random() * 6.28, m = this.base.machineTargets();
+      for (let i = 0; i < n; i++) { const e = this.spawn(this.tier >= 5 && i % 4 === 3 ? 'warden' : 'drone', new THREE.Vector3(Math.cos(a + i * 0.12) * 62, 7 + i * 0.7, Math.sin(a + i * 0.12) * 62), null); e.prey = m[Math.floor(Math.random() * m.length)] ?? null; e.provoke(); }
     }
     if ((this.wildT -= dt) < 0) {
       this.wildT = 9;
@@ -310,7 +353,7 @@ export class Game {
       if (p.headUnder && p.eye.y < -13 && Math.hypot(p.pos.x, p.pos.z) > 40 && wild < (p.eye.y < -35 ? 3 : 2)) {
         const a = Math.random() * 6.28, q = new THREE.Vector3(p.pos.x + Math.cos(a) * 30, p.pos.y, p.pos.z + Math.sin(a) * 30);
         q.y = Math.min(-5, Math.max(q.y, this.terrain.height(q.x, q.z) + 2.5));
-        const e = this.spawn('angler', q, null); e.wander = 18; e.home.lerp(p.pos, 0.5); e.home.y = Math.max(e.home.y, this.terrain.height(e.home.x, e.home.z) + 2);
+        const e = this.spawn(this.tier >= 4 && q.y < -40 && Math.random() < 0.45 ? 'stalker' : 'angler', q, null); e.wander = 18; e.home.lerp(p.pos, 0.5); e.home.y = Math.max(e.home.y, this.terrain.height(e.home.x, e.home.z) + 2);
       }
     }
   }

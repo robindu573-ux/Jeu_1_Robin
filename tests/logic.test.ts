@@ -2,6 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { Factory, type MachineType, type Dir } from '../src/base/factory';
 import { bfs, DIR4, generate } from '../src/dungeon/generate';
 import { Winch } from '../src/boat/fishing';
+import { ITEMS, type ItemId } from '../src/items';
+import { contractHave, makeContract, MAX_TIER, newStats, RECIPES, recipeCost, recipeTier, TIERS } from '../src/progress';
+import { SITES } from '../src/world/layout';
+import { hasIcon } from '../src/ui/icons';
 import { displace, waveHeight } from '../src/world/waves';
 import { Rng } from '../src/core/util';
 import { ColliderSet, Physics, box } from '../src/core/Collision';
@@ -10,7 +14,7 @@ import { Vector3 } from 'three';
 describe('donjon', () => {
   it('est toujours solvable, sans chevauchement (400 graines)', () => {
     for (let s = 0; s < 400; s++) {
-      const n = 8 + (s % 7), p = generate(s * 31, n), cells = new Set<string>();
+      const n = 8 + (s % 9), p = generate(s * 31, n), cells = new Set<string>();
       expect(p.rooms.length).toBe(n);
       for (const r of p.rooms) for (const c of r.cells) { const k = c.join(); expect(cells.has(k)).toBe(false); cells.add(k); }
       const noBoss = bfs(p.rooms, 0, p.boss);
@@ -38,10 +42,37 @@ describe('usine', () => {
     expect(n).toBeGreaterThanOrEqual(5); expect(n).toBeLessThanOrEqual(8);
   });
   it('s’arrête sans courant', () => { const f = line([['collector', 0, 0, 1], ['storage', 1, 0, 0]]); run(f, 60); expect(f.at(1, 0)!.buf).toEqual({}); });
+  it('l’assembleur consomme sa recette et alimente le relais', () => {
+    const f = line([['fusion', 9, 9, 0], ['assembler', 0, 0, 1], ['hub', 1, 0, 0]]), a = f.at(0, 0)!;
+    for (let i = 0; i < 3; i++) { expect(f.accept(a, 'gear', 3)).toBe(true); expect(f.accept(a, 'ingot', 3)).toBe(true); } expect(f.accept(a, 'gear', 3)).toBe(false); expect(f.accept(a, 'scrap', 3)).toBe(false);
+    run(f, 20); expect(f.at(1, 0)!.buf.servo).toBe(3); expect(a.buf).toEqual({ gear: 0, ingot: 0 });
+  });
+  it('foreuse et ferme produisent', () => { const f = line([['fusion', 9, 9, 0], ['drill', 0, 0, 1], ['storage', 1, 0, 0], ['farm', 0, 3, 1], ['storage', 1, 3, 0]]); run(f, 60); expect(f.at(1, 0)!.buf.titanium).toBe(6); expect(f.at(1, 3)!.buf.fish).toBe(2); });
   it('le trieur sépare', () => {
     const f = line([['generator', 9, 9, 0], ['sorter', 0, 0, 1], ['storage', 1, 0, 0], ['storage', 0, 1, 0]]);
     for (const it of ['scrap', 'plastic', 'scrap'] as const) { expect(f.accept(f.at(0, 0), it, 3)).toBe(true); run(f, 2); }
     expect(f.at(1, 0)!.buf.scrap).toBe(2); expect(f.at(0, 1)!.buf.plastic).toBe(1);
+  });
+});
+
+describe('progression', () => {
+  const made = (id: ItemId) => Math.min(...RECIPES.filter((r) => r.gives?.[id]).map((r) => r.tier), ['servo', 'battery', 'alloy', 'shell', 'torp'].includes(id) ? 99 : 1);
+  it('aucun palier ni recette ne réclame un composant encore verrouillé', () => {
+    TIERS.forEach((t, i) => { for (const k of Object.keys(t.cost)) expect(made(k as ItemId), `palier ${i + 1} : ${k}`).toBeLessThanOrEqual(i); if (t.site) expect(SITES.find((s) => s.id === t.site)!.tier).toBeLessThanOrEqual(i); });
+    for (const r of RECIPES) for (let l = 0; l < Math.min(r.max ?? 1, 10); l++) for (const k of Object.keys(recipeCost(r, l))) expect(made(k as ItemId), `${r.id} ${l} : ${k}`).toBeLessThanOrEqual(recipeTier(r, l));
+  });
+  it('chaque palier débloque quelque chose et chaque objet a son image', () => {
+    for (let t = 2; t <= MAX_TIER; t++) expect(RECIPES.some((r) => Array.from({ length: r.max ?? 1 }, (_, l) => recipeTier(r, l)).includes(t)), 'palier ' + t).toBe(true);
+    for (const d of Object.values(ITEMS)) expect(hasIcon(d.icon ?? d.model), d.name).toBe(true);
+    for (const r of RECIPES) for (const i of r.icons ?? [r.icon]) expect(hasIcon(i), r.id).toBe(true);
+  });
+  it('les contrats restent réalisables à tous les paliers', () => {
+    const rng = new Rng(5), st = { ...newStats(), kills: 12, caught: 4 };
+    for (let i = 0; i < 700; i++) {
+      const t = 1 + (i % 7), a = makeContract(rng, t, st), b = makeContract(rng, t, st, [a]);
+      expect(a.n).toBeGreaterThan(0); expect(a.reward.data).toBeGreaterThan(0); if (a.item) { expect(made(a.item)).toBeLessThanOrEqual(t); expect(b.item).not.toBe(a.item); }
+      expect(contractHave(a, st, () => 0)).toBe(0); expect(contractHave(a, { ...st, kills: 99, caught: 99, cleared: 9 }, () => 999)).toBe(a.n);
+    }
   });
 });
 

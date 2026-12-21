@@ -19,10 +19,16 @@ npm run dev
 | Espace, C | sauter ou monter, descendre |
 | Maj | courir, nager vite, moteur à fond |
 | E, R, F | interagir, recharger, lampe torche |
-| 1 2 3, molette | harpon, fusil à impulsion, couteau |
-| B, Tab, V, H | construire, inventaire et fabrication, sonar, se soigner |
+| 1 à 5, molette | harpon, fusil à impulsion, couteau, canon à dispersion, lance-torpilles |
+| B, Tab, V, H | construire, panneau (soute, fabrication, recherche, contrats), sonar, se soigner |
+| G | changer la recette d'un assembleur |
 
-Progression : débris → fonderie → bateau et treuil → Épave (27 m) → Bunker (44 m) → combinaison abyssale → Temple (68 m).
+## Progression
+
+Sept paliers de recherche, chacun payé en matériaux et par un réacteur à sécuriser :
+Épave (27 m) → Bunker (44 m) → Pétrolier (52 m) → Temple (68 m) → Station (82 m) → Nexus (105 m).
+Un site déjà sécurisé peut être rejoué « corrompu » : nouveau plan, ennemis plus durs, meilleur butin.
+Tout l'équilibrage (paliers, recettes, contrats) est dans `src/progress.ts` ; machines dans `src/base/Base.ts`.
 
 ## Architecture
 
@@ -34,6 +40,7 @@ src/core                       assets, collisions, entrées, audio synthétisé
 src/render/Pipeline.ts         scène HDR → milieu (brume, caustiques, rayons) → eau → arme → bloom → ACES
 src/world                      houle de Gerstner partagée GPU / CPU, ciel, relief, faune, particules, butin
 src/player, src/enemies        contrôleur, armes, projectiles, IA et boss
+src/progress.ts                paliers, recettes, contrats (pur, testé)
 src/dungeon                    generate.ts (plan pur, testé) + Dungeon.ts (construction modulaire)
 src/boat, src/base             flottabilité, treuil (fishing.ts), usine (factory.ts) et construction
 ```
@@ -47,6 +54,7 @@ Python 3.13 requis (version imposée par `bpy` 5.3).
 ```bash
 pip install -r tools/blender/requirements.txt
 npm run assets
+npm run icons   # images des menus, rendues depuis les modèles
 ```
 
 ## Tests

@@ -30,10 +30,13 @@ export class Player {
     g.combat.targets.add(this.target);
   }
   get maxHp() { return 100 + this.g.upgrades.suit * 50; }
-  get maxO2() { return 60 + this.g.upgrades.o2 * 45; }
+  /** Profondeur supportée (m). */
+  get maxDepth() { return [55, 90, 130][this.g.upgrades.suit] ?? 130; }
+  get maxO2() { return 60 + this.g.upgrades.o2 * 35; }
   get dir() { return new THREE.Vector3(-Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), -Math.cos(this.yaw) * Math.cos(this.pitch)); }
   damage(d: number, from?: THREE.Vector3) {
     if (!this.alive || this.invul) return;
+    d *= 1 - this.g.upgrades.armor * 0.12;
     this.hp -= d; this.hurtFx = Math.min(1, this.hurtFx + d / 28); this.shake = Math.min(1, this.shake + d / 30); this.regenT = 7;
     this.g.audio.play('hurt');
     if (from) this.g.ui.damageFrom(Math.atan2(-(from.x - this.pos.x), -(from.z - this.pos.z)) - this.yaw);
@@ -68,7 +71,7 @@ export class Player {
       this.pos.lerp(m.to, damp(9, dt)); if (this.pos.y < m.to.y) this.pos.y = Math.min(m.to.y, this.pos.y + dt * 4.5);
       if (m.t >= 1) { this.pos.copy(m.to); this.pos.y += 0.02; this.grounded = m.set ?? 'ground'; this.mantle = null; this.vel.set(0, 0, 0); }
     } else if (this.swimming) {
-      const d = this.dir, up = on ? i.axis(['ControlLeft', 'KeyC'], ['Space']) : 0, sp = sprint ? 5.6 : 3.3;
+      const d = this.dir, up = on ? i.axis(['ControlLeft', 'KeyC'], ['Space']) : 0, sp = (sprint ? 5.6 : 3.3) * (1 + g.upgrades.fins * 0.15);
       const w = new THREE.Vector3(d.x * f + cy * s, d.y * f + up * 0.9, d.z * f - sy * s);
       if (w.lengthSq() > 1) w.normalize();
       w.multiplyScalar(sp * (this.aim ? 0.6 : 1));
@@ -105,7 +108,8 @@ export class Player {
       if (this.o2 <= 0 && (this.drownT -= dt) < 0) { this.drownT = 1; this.damage(12); }
     } else this.o2 = Math.min(this.maxO2, this.o2 + dt * 24);
     const deep = -this.eye.y;
-    if (g.mode === 'ocean' && deep > 55 && !g.upgrades.suit && this.alive && (this.drownT -= dt) < 0) { this.drownT = 1.2; this.damage(8); g.ui.toast('Pression critique ! Combinaison abyssale requise', 'warn'); }
+    if (g.mode === 'ocean' && deep > g.stats.depth) g.stats.depth = Math.floor(deep);
+    if (g.mode === 'ocean' && deep > this.maxDepth && this.alive && (this.drownT -= dt) < 0) { this.drownT = 1.2; this.damage(8); g.ui.toast(`Pression critique sous ${this.maxDepth} m ! Améliorez la combinaison`, 'warn'); }
     if ((this.regenT -= dt) < 0 && this.alive && this.hp < this.maxHp * 0.4) this.hp = Math.min(this.maxHp * 0.4, this.hp + dt * 3);
     this.lowO2 = lerp(this.lowO2, under ? clamp(1 - this.o2 / 14, 0, 1) : 0, damp(3, dt));
     this.target.pos.set(this.pos.x, this.pos.y + 1.05, this.pos.z);

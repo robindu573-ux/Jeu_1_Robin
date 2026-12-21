@@ -19,10 +19,10 @@ export class Pickups {
   collected = 0;
   constructor(private g: Game) {
     for (let i = 0; i < 46; i++) this.debris.push(this.mkDebris(i < 14 ? 13 : 30, i < 14 ? 34 : 210));
-    for (let i = 0; i < 90; i++) {
-      const near = i < 45, s = SITES[i % 3], a = this.rng.range(0, 6.28), r = near ? this.rng.range(20, 60) : this.rng.range(12, 170), x = (near ? s.x : 0) + Math.cos(a) * r, z = (near ? s.z : 0) + Math.sin(a) * r, y = g.terrain.height(x, z);
+    for (let i = 0; i < 170; i++) {
+      const near = i < 80, s = SITES[i % SITES.length], a = this.rng.range(0, 6.28), r = near ? this.rng.range(20, 60) : this.rng.range(12, 260), x = (near ? s.x : 0) + Math.cos(a) * r, z = (near ? s.z : 0) + Math.sin(a) * r, y = g.terrain.height(x, z);
       if (y > -6) continue;
-      const id: ItemId = y < -34 && this.rng.chance(0.6) ? 'crystal' : this.rng.weighted<ItemId>({ scrap: 5, gear: 2, plastic: 2 });
+      const id: ItemId = y < -34 && this.rng.chance(0.72) ? (this.rng.chance(0.55) ? 'titanium' : 'crystal') : this.rng.weighted<ItemId>({ scrap: 5, gear: 2, plastic: 2 });
       this.mkNode(id, new THREE.Vector3(x, y, z));
     }
   }
@@ -43,7 +43,7 @@ export class Pickups {
   }
   drop(id: ItemId, n: number, at: THREE.Vector3) {
     const o = model(ITEMS[id].model); o.position.copy(at); this.g.scene.add(o);
-    if (id === 'crystal') o.scale.setScalar(0.35); if (id === 'harpoon' || id === 'cell') o.scale.setScalar(1.6);
+    if (id === 'crystal') o.scale.setScalar(0.35); if (id === 'harpoon' || id === 'cell' || id === 'shell' || id === 'torp') o.scale.setScalar(1.6);
     this.list.push({ id, n, o, p: at.clone(), v: new THREE.Vector3((Math.random() - 0.5) * 2.5, 2.2, (Math.random() - 0.5) * 2.5), t: 0, mode: this.g.mode });
   }
   private take(id: ItemId, n: number, p: THREE.Vector3) { this.g.inv.add(id, n); this.collected += n; this.g.audio.play('pickup'); if (this.g.isWet(p)) this.g.fx.bubbles(p, 5, 0.3); }

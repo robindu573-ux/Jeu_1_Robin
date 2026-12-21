@@ -51,7 +51,7 @@ export class Boat {
     const boost = helm && i.down('ShiftLeft') ? 1.45 : 1;
     this.throttle += (thr - this.throttle) * damp(1.6, dt); this.rudder += (rud - this.rudder) * damp(2.6, dt);
     const fx = -Math.sin(s.yaw), fz = -Math.cos(s.yaw);
-    this.speed += (this.throttle * (this.throttle > 0 ? 7.2 * boost : 3.5) - this.speed * 0.62) * dt;
+    this.speed += (this.throttle * (this.throttle > 0 ? 7.2 * boost * (1 + g.upgrades.engine * 0.25) : 3.5) - this.speed * 0.62) * dt;
     s.yaw += this.rudder * clamp(this.speed * 0.16, -0.5, 0.75) * dt;
     this.drift.multiplyScalar(Math.exp(-0.8 * dt));
     if (g.mode === 'ocean' && !g.player.seat && Math.abs(this.speed) < 0.4) this.speed *= Math.exp(-2 * dt);
@@ -95,14 +95,14 @@ export class Boat {
       const ground = Math.max(2, -g.terrain.height(tip.x, tip.z));
       if (w.state === 'idle') { if (act) { w.start(ground); g.audio.play('splash', 0.5); } } else {
         w.luck = g.fauna.schools.some((s) => Math.hypot(s.x - tip.x, s.z - tip.z) < 18) ? 1 : 0;
-        w.maxDepth = ground;
+        w.maxDepth = ground; w.strength = 1 + g.upgrades.line * 0.7;
         const c = w.catch, ev = w.update(dt, w.state === 'bite' ? 0 : reel, give, act);
         if (ev === 'bite') g.audio.play('bite');
         if (ev === 'hooked') { g.ui.toast('Ferré ! Remontez sans casser le fil', 'good'); this.prey = model(ITEMS[c?.id ?? w.catch!.id].model); this.prey.scale.setScalar((w.catch!.id === 'fish' ? 2.4 : w.catch!.id === 'rarefish' ? 3.6 : 1.1)); this.hook.add(this.prey); this.prey.position.y = -0.15; if (w.catch!.id.includes('fish')) this.prey.rotation.x = Math.PI / 2; }
         if (ev === 'missed') g.ui.toast('Trop tard…', 'warn');
         if (ev === 'snapped') { g.ui.toast('Le fil a cassé !', 'warn'); g.audio.play('snap'); }
         if (ev === 'escaped') g.ui.toast('La prise s’est décrochée', 'warn');
-        if (ev === 'landed') { const n = c!.id === 'fish' && c!.weight > 1 ? 2 : 1; g.inv.add(c!.id, n); g.ui.toast(`${c!.name} remonté`, 'good'); g.audio.play('loot'); g.fx.splash(new THREE.Vector3(tip.x, 0, tip.z), 40, 4); g.stats.caught++; w.stop(); }
+        if (ev === 'landed') { const n = c!.id === 'fish' && c!.weight > 1 ? 2 : c!.id === 'titanium' ? 4 : 1; g.inv.add(c!.id, n); g.ui.toast(`${c!.name} remonté`, 'good'); g.audio.play('loot'); g.fx.splash(new THREE.Vector3(tip.x, 0, tip.z), 40, 4); g.stats.caught++; w.stop(); }
         if (ev && ev !== 'bite' && ev !== 'hooked') { this.prey?.removeFromParent(); this.prey = null; }
       }
       g.audio.loop('reel', w.state !== 'idle' ? reel * 0.035 + w.tension * 0.012 : 0, 80 + reel * 60 + w.tension * 260);

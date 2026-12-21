@@ -1,14 +1,18 @@
 import * as THREE from 'three';
 import type { Game } from '../Game';
 import { assembly, model, ownMaterial } from '../core/Assets';
+import { ITEMS } from '../items';
 import { clamp, damp, lerp, smooth } from '../core/util';
 
-export type WeaponId = 'harpoon' | 'plasma' | 'knife';
-interface Def { name: string; dmg: number; rate: number; mag: number; reload: number; ammo: 'harpoon' | 'cell' | null; kick: number; auto: boolean; pos: [number, number, number]; aim: [number, number, number]; }
+export type WeaponId = 'harpoon' | 'plasma' | 'knife' | 'scatter' | 'torpedo';
+export const SLOTS: WeaponId[] = ['harpoon', 'plasma', 'knife', 'scatter', 'torpedo'];
+interface Def { name: string; dmg: number; rate: number; mag: number; reload: number; ammo: 'harpoon' | 'cell' | 'shell' | 'torp' | null; icon: string; kick: number; auto: boolean; pos: [number, number, number]; aim: [number, number, number]; }
 export const WEAPONS: Record<WeaponId, Def> = {
-  harpoon: { name: 'Harpon pneumatique', dmg: 78, rate: 0.5, mag: 1, reload: 1.9, ammo: 'harpoon', kick: 1, auto: false, pos: [0.15, -0.17, -0.3], aim: [0, -0.131, -0.24] },
-  plasma: { name: 'Fusil à impulsion', dmg: 15, rate: 0.115, mag: 30, reload: 1.7, ammo: 'cell', kick: 0.3, auto: true, pos: [0.14, -0.175, -0.31], aim: [0, -0.166, -0.22] },
-  knife: { name: 'Outil de découpe', dmg: 34, rate: 0.42, mag: 0, reload: 0, ammo: null, kick: 0, auto: true, pos: [0.2, -0.17, -0.36], aim: [0.17, -0.15, -0.34] },
+  harpoon: { name: 'Harpon pneumatique', dmg: 78, rate: 0.5, mag: 1, reload: 1.9, ammo: 'harpoon', icon: 'harpoon_gun', kick: 1, auto: false, pos: [0.15, -0.17, -0.3], aim: [0, -0.131, -0.24] },
+  plasma: { name: 'Fusil à impulsion', dmg: 15, rate: 0.115, mag: 30, reload: 1.7, ammo: 'cell', icon: 'plasma_gun', kick: 0.3, auto: true, pos: [0.14, -0.175, -0.31], aim: [0, -0.166, -0.22] },
+  knife: { name: 'Outil de découpe', dmg: 34, rate: 0.42, mag: 0, reload: 0, ammo: null, icon: 'knife', kick: 0, auto: true, pos: [0.2, -0.17, -0.36], aim: [0.17, -0.15, -0.34] },
+  scatter: { name: 'Canon à dispersion', dmg: 14, rate: 0.62, mag: 6, reload: 2.1, ammo: 'shell', icon: 'scatter_gun', kick: 1.1, auto: false, pos: [0.15, -0.17, -0.3], aim: [0, -0.128, -0.24] },
+  torpedo: { name: 'Lance-torpilles', dmg: 210, rate: 0.9, mag: 1, reload: 2.5, ammo: 'torp', icon: 'torpedo_gun', kick: 1.3, auto: false, pos: [0.16, -0.19, -0.3], aim: [0, -0.18, -0.24] },
 };
 
 export class Weapons {
@@ -16,7 +20,7 @@ export class Weapons {
   cam = new THREE.PerspectiveCamera(55, 1, 0.01, 10);
   current: WeaponId = 'harpoon';
   owned = new Set<WeaponId>(['harpoon', 'knife']);
-  mag: Record<WeaponId, number> = { harpoon: 1, plasma: 30, knife: 0 };
+  mag: Record<WeaponId, number> = { harpoon: 1, plasma: 30, knife: 0, scatter: 6, torpedo: 1 };
   reloading = 0;
   heat = 0;
   light = new THREE.DirectionalLight(0xffffff, 2);
@@ -49,6 +53,8 @@ export class Weapons {
     this.guns = {
       harpoon: mk('harpoon_gun', [0, -0.03, 0.17], -0.21, [0, 0.022, -0.17], [0.95, 0.25, 0.1], 'harpoon_bolt', [0, 0.075, -0.33]),
       plasma: mk('plasma_gun', [0, -0.03, 0.12], -0.21, [0, 0.03, -0.215], [0.95, 0.25, 0.1], 'plasma_cell', [0, -0.0, -0.075]),
+      scatter: mk('scatter_gun', [0, -0.03, 0.12], -0.21, [0, 0.02, -0.17], [0.95, 0.25, 0.1], 'shell', [0, 0.03, -0.06]),
+      torpedo: mk('torpedo_gun', [0, -0.03, 0.12], -0.21, [0, -0.005, -0.17], [0.95, 0.25, 0.1], 'torp', [0, 0.09, -0.34]),
       knife: mk('knife', [0, 0.005, 0], -1.35, [-0.42, -0.3, 0.02], [0.2, 0.3, 0.2]),
     };
     this.coil = ownMaterial(this.guns.plasma.g, 'em_cyan');
@@ -62,11 +68,11 @@ export class Weapons {
   }
   private show(w: WeaponId) { this.current = w; for (const k in this.guns) this.guns[k as WeaponId].g.visible = k === w; this.equip = 1; this.reloading = 0; this.cd = 0.3; }
   select(w: WeaponId) { if (!this.owned.has(w) || w === this.current || this.next) return; this.next = w; this.reloading = 0; this.g.audio.play('click', 0.7); }
-  cycle(d: number) { const o = (['harpoon', 'plasma', 'knife'] as WeaponId[]).filter((w) => this.owned.has(w)); this.select(o[(o.indexOf(this.current) + d + o.length) % o.length]); }
+  cycle(d: number) { const o = SLOTS.filter((w) => this.owned.has(w)); this.select(o[(o.indexOf(this.current) + d + o.length) % o.length]); }
   reload() {
     const d = WEAPONS[this.current];
     if (!d.ammo || this.reloading > 0 || this.mag[this.current] >= d.mag || this.next) return;
-    if (!this.g.inv.count(d.ammo)) { this.g.audio.play('dry'); this.g.ui.toast(this.current === 'harpoon' ? 'Plus de harpons' : 'Plus de cellules plasma', 'warn'); return; }
+    if (!this.g.inv.count(d.ammo)) { this.g.audio.play('dry'); this.g.ui.toast(`Plus de munitions : ${ITEMS[d.ammo].name}`, 'warn'); return; }
     this.reloading = d.reload; this.g.audio.play('reload1');
   }
 
@@ -81,7 +87,7 @@ export class Weapons {
     p.aim = lerp(p.aim, ready && i.buttons & 4 && this.current !== 'knife' && this.reloading <= 0 ? 1 : 0, damp(11, dt));
     if (p.aim < 0.01) p.aim = 0;
     if (usable) {
-      if (i.hit('Digit1')) this.select('harpoon'); if (i.hit('Digit2')) this.select('plasma'); if (i.hit('Digit3')) this.select('knife');
+      SLOTS.forEach((w, k) => { if (i.hit('Digit' + (k + 1))) this.select(w); });
       if (i.wheel) this.cycle(i.wheel);
       if (i.hit('KeyR')) this.reload();
     }
@@ -90,7 +96,7 @@ export class Weapons {
       if (was > d.reload * 0.42 && this.reloading <= d.reload * 0.42) g.audio.play('reload2');
       if (this.reloading <= 0) { g.inv.take({ [d.ammo!]: 1 }); this.mag[this.current] = d.mag; }
     } else if (ready && this.cd <= 0 && (d.auto ? i.buttons & 1 : i.clicked & 1)) this.fire(d);
-    if (ready && this.current === 'harpoon' && !this.mag.harpoon && this.cd < -0.05 && !this.reloading && g.inv.count('harpoon')) this.reload();
+    if (ready && d.mag === 1 && !this.mag[this.current] && this.cd < -0.05 && !this.reloading && g.inv.count(d.ammo!)) this.reload();
 
     // --- animation de la vue FPS ---
     this.kickV += (-this.kick * 190 - this.kickV * 17) * dt; this.kick += this.kickV * dt;
@@ -104,7 +110,7 @@ export class Weapons {
     G.rotation.set(this.kick * 0.22 * d.kick - e * 0.7 + this.swayY * 1.2 * k - run * 0.12, this.swayX * 1.4 * k + run * 0.35 + (p.swimming ? Math.sin(t * 1.1) * 0.02 : 0), this.swayX * 1.1 * k + Math.sin(p.bobT) * 0.012 * k);
     if (p.swimming) G.position.y += Math.sin(t * 1.15 + 0.6) * 0.007 * k;
     cur.l.position.copy(cur.lp); cur.l.rotation.copy(cur.lr);
-    if (cur.mag) { cur.mag.position.copy(cur.mag.userData.p); cur.mag.visible = this.current === 'plasma' || this.mag.harpoon > 0; cur.mag.rotation.set(0, 0, 0); }
+    if (cur.mag) { cur.mag.position.copy(cur.mag.userData.p); cur.mag.visible = this.current === 'plasma' || (d.mag === 1 && this.mag[this.current] > 0); cur.mag.rotation.set(0, 0, 0); }
     if (this.reloading > 0) this.animReload(1 - this.reloading / d.reload, cur, G);
     if (this.current === 'knife') this.animKnife(dt, G);
     // lumières de bouche
@@ -119,13 +125,14 @@ export class Weapons {
     G.rotation.z += tilt * 0.42; G.rotation.x += tilt * 0.2; G.position.y -= tilt * 0.02; G.position.x -= tilt * 0.05;
     const down = smooth(0.12, 0.34, q) * smooth(0.66, 0.44, q); // la main descend chercher la munition
     const base = cur.mag!.userData.p as THREE.Vector3;
-    if (this.current === 'harpoon') {
+    if (WEAPONS[this.current].mag === 1) {
       const ins = smooth(0.46, 0.62, q), push = smooth(0.62, 0.8, q), hold = smooth(0.4, 0.5, q) * smooth(0.92, 0.82, q);
       cur.mag!.visible = q > 0.36;
       cur.mag!.position.set(lerp(-0.12, base.x, ins), lerp(-0.34, base.y, ins), lerp(base.z - 0.26, base.z, push)); cur.mag!.rotation.x = (1 - ins) * 0.6;
       cur.l.position.y -= down * 0.4; cur.l.position.x -= down * 0.06;
       cur.l.position.lerp(new THREE.Vector3(0, base.y - 0.02, cur.mag!.position.z - 0.12), hold * ins);
     } else {
+      if (this.current === 'scatter') cur.mag!.visible = q > 0.2 && q < 0.7;
       const out = smooth(0.14, 0.32, q), inn = smooth(0.48, 0.66, q), c = q < 0.4 ? out : 1 - inn;
       cur.mag!.position.set(base.x - c * 0.04, base.y - c * 0.36, base.z + c * 0.03); cur.mag!.rotation.z = c * 0.5;
       const h = smooth(0.06, 0.16, q) * smooth(0.95, 0.78, q);
@@ -139,7 +146,7 @@ export class Weapons {
     const q = 1 - this.slash;
     if (!this.struck && q > 0.28) {
       this.struck = true;
-      const p = this.g.player, r = this.g.combat.melee(p.eye, p.dir, 2.3, WEAPONS.knife.dmg * this.g.power);
+      const p = this.g.player, r = this.g.combat.melee(p.eye, p.dir, 2.3, WEAPONS.knife.dmg * this.g.power * (1 + this.g.upgrades.tool * 0.5));
       if (r === 'flesh') { this.g.audio.play('stab'); p.shake = Math.min(1, p.shake + 0.12); } else if (r) { this.g.audio.play('metal', 0.7); p.shake = Math.min(1, p.shake + 0.1); }
     }
     G.rotation.y += 0.45; G.rotation.x += 0.1; G.rotation.z += -0.35;
@@ -162,13 +169,16 @@ export class Weapons {
     let from = clear ? o.clone().addScaledVector(p.dir, 0.55).addScaledVector(right, 0.13 * (1 - p.aim)).add(new THREE.Vector3(0, -0.1 * (1 - p.aim * 0.5), 0)) : o;
     // canon gêné par un angle de mur : on tire depuis l'œil
     { const v = aim.clone().sub(from), l = v.length(), b = g.phys.ray(from, v.divideScalar(l), l); if (b && b.dist < l - 0.5) from = o.clone(); }
-    const wet = g.isWet(o);
-    g.combat.fire(this.current, from, aim.sub(from).normalize(), this.current === 'harpoon' ? (wet ? 40 : 62) : 58, d.dmg * g.power);
-    g.audio.play(this.current); this.kickV += 13 * (this.current === 'harpoon' ? 1 : 0.75);
-    p.recoilP += this.current === 'harpoon' ? 0.05 : 0.0085; p.recoilY += (Math.random() - 0.5) * (this.current === 'harpoon' ? 0.02 : 0.008); p.pitch = Math.min(1.53, p.pitch + (this.current === 'plasma' ? 0.0022 : 0.004));
-    p.shake = Math.min(1, p.shake + (this.current === 'harpoon' ? 0.32 : 0.08));
+    const wet = g.isWet(o), heavy = this.current !== 'plasma', to = aim.sub(from).normalize();
+    const speed = { harpoon: wet ? 40 : 62, plasma: 58, scatter: 52, torpedo: wet ? 26 : 34, knife: 0 }[this.current];
+    if (this.current === 'scatter') for (let k = 0; k < 8; k++) { const s = 0.075 * (1 - p.aim * 0.35), v = to.clone().add(new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(s * 2)).normalize(); g.combat.fire('scatter', from, v, speed, d.dmg * g.power); }
+    else g.combat.fire(this.current, from, to, speed, d.dmg * g.power);
+    if (this.current === 'scatter') { g.audio.play('explode', 0.32); g.audio.play('thud'); } else g.audio.play(this.current === 'torpedo' ? 'harpoon' : this.current);
+    this.kickV += 13 * (heavy ? 1 : 0.75);
+    p.recoilP += heavy ? 0.05 : 0.0085; p.recoilY += (Math.random() - 0.5) * (heavy ? 0.02 : 0.008); p.pitch = Math.min(1.53, p.pitch + (this.current === 'plasma' ? 0.0022 : 0.004));
+    p.shake = Math.min(1, p.shake + (heavy ? 0.32 : 0.08));
     if (this.current === 'plasma') { this.heat = Math.min(1, this.heat + 0.075); const m = this.muzzle.material as THREE.ShaderMaterial; m.uniforms.a.value = 1; m.uniforms.s.value = Math.random() * 9; this.flash.intensity = 1.2; g.muzzleLight(from, 0x55ccff); }
     else if (wet) g.fx.bubbles(from, 16, 0.25); else g.fx.smoke(from.clone().addScaledVector(p.dir, 0.4), 3, 0.12, [0.7, 0.75, 0.78]);
-    g.alertNearby(p.pos, this.current === 'harpoon' ? 9 : 15);
+    g.alertNearby(p.pos, this.current === 'harpoon' ? 9 : this.current === 'plasma' ? 15 : 24);
   }
 }

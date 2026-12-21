@@ -26,8 +26,10 @@ export class Input {
     addEventListener('mouseup', (e) => (this.buttons &= ~(1 << e.button)));
     addEventListener('mousemove', (e) => {
       if (this.locked || (this.fallback && this.active)) { this.dx += clampMove(e.movementX); this.dy += clampMove(e.movementY); }
-      this.mx = e.clientX / innerWidth; this.my = e.clientY / innerHeight;
+      // le navigateur émet parfois un faux mouvement à (0, 0) au chargement
+      if (e.movementX || e.movementY) { this.mx = e.clientX / innerWidth; this.my = e.clientY / innerHeight; }
     });
+    document.addEventListener('mouseleave', () => (this.mx = this.my = 0.5));
     addEventListener('wheel', (e) => (this.wheel += Math.sign(e.deltaY)), { passive: true });
     addEventListener('contextmenu', (e) => e.preventDefault());
     document.addEventListener('pointerlockchange', () => {

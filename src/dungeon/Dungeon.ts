@@ -16,10 +16,18 @@ export const STYLES: Record<Theme, Style> = {
   bunker: { flooded: false, prefix: 'b', lamp: new THREE.Color(1, 0.14, 0.06), safe: new THREE.Color(1, 0.85, 0.62), absorb: [0.017, 0.018, 0.019], scatter: [0.02, 0.019, 0.021], amb: [0x8a94a4, 0.3], foes: { drone: 3, crawler: 2 }, boss: 'sentinel' },
   temple: { flooded: true, prefix: 't', lamp: new THREE.Color(0.1, 0.95, 0.72), safe: new THREE.Color(0.35, 0.7, 1), absorb: [0.1, 0.05, 0.044], scatter: [0.004, 0.024, 0.028], amb: [0x3f8a86, 0.34], foes: { angler: 3, crawler: 2 }, boss: 'leviathan' },
 };
+/** Ambiance et faune propres à chaque site ; le thème fournit le reste. */
+const VARIANT: Record<string, Partial<Style> & { bossName?: string }> = {
+  temple: { foes: { angler: 3, crawler: 2, stalker: 1 }, bossName: 'LÉVIATHAN ANCIEN' },
+  tanker: { lamp: new THREE.Color(1, 0.5, 0.08), scatter: [0.02, 0.018, 0.008], foes: { angler: 3, stalker: 1, drone: 2 }, bossName: 'MATRIARCHE DES CUVES' },
+  station: { lamp: new THREE.Color(0.55, 0.2, 1), scatter: [0.014, 0.014, 0.028], foes: { drone: 2, crawler: 3, warden: 2 }, bossName: 'SENTINELLE ALPHA' },
+  nexus: { lamp: new THREE.Color(1, 0.1, 0.6), safe: new THREE.Color(0.8, 0.85, 1), scatter: [0.02, 0.008, 0.026], foes: { stalker: 3, warden: 2, crawler: 1 }, boss: 'titan' },
+};
 interface DoorObj { a: Door; leaf: THREE.Object3D; col: Box; open: number; want: boolean; locked: boolean; mat: THREE.MeshStandardMaterial; pos: THREE.Vector3; link: string; }
 export interface Lamp { pos: THREE.Vector3; phase: number; kind: 'alarm' | 'steady' | 'bio' | 'core'; color: THREE.Color; power: number; }
 /** État conservé d'une visite à l'autre. */
-export interface SiteState { looted: Set<string>; key: boolean; cleared: boolean; }
+export interface SiteState { looted: Set<string>; key: boolean; cleared: boolean; /** Corruption : 0 à la première visite, +1 à chaque retour après victoire. */ level: number; /** Déjà sécurisé au moins une fois. */ won: boolean; }
+export const newSite = (): SiteState => ({ looted: new Set(), key: false, cleared: false, level: 0, won: false });
 
 export class Dungeon implements Nav {
   group = new THREE.Group(); cols = new ColliderSet(); lamps: Lamp[] = [];
@@ -30,8 +38,8 @@ export class Dungeon implements Nav {
   spawn = new THREE.Vector3(0, 0.1, 3.6);
 
   constructor(private g: Game, public site: Site, public state: SiteState) {
-    this.plan = generate(site.seed, site.rooms);
-    const st = (this.style = STYLES[site.id]), P = st.prefix;
+    this.plan = generate(site.seed + state.level * 1013, site.rooms);
+    const st = (this.style = { ...STYLES[site.theme], ...VARIANT[site.id] }), P = st.prefix;
     const m: Record<string, THREE.Matrix4[]> = {};
     const put = (n: string, x: number, y: number, z: number, ry = 0, s: number | [number, number, number] = 1) => (m[n] ??= []).push(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, ry, 0)), typeof s === 'number' ? new THREE.Vector3(s, s, s) : new THREE.Vector3(...s)));
     this.lampMat = (mats.em_lamp as THREE.MeshStandardMaterial).clone();
@@ -117,7 +125,7 @@ export class Dungeon implements Nav {
         const cs = r.cells, mx = (cs.reduce((s, c) => s + c[0], 0) / 4) * CELL, mz = (cs.reduce((s, c) => s + c[1], 0) / 4) * CELL;
         const door = r.doors[0], [dx, dz] = DIR4[door.dir];
         const e = g.spawn(st.boss, new THREE.Vector3(mx - dx * 6 - (dx ? 0 : 5), 2.6, mz - dz * 6 - (dz ? 0 : 5)), this);
-        e.wander = 3; this.bossEnemy = e; e.onDeath = () => { g.ui.boss(null); g.ui.toast('Gardien neutralisé — sécurisez le réacteur', 'good'); this.doors.forEach((d) => { if (d.a.locked) d.want = true; }); };
+        e.wander = 3; e.c.name = VARIANT[this.site.id]?.bossName ?? e.c.name; if (this.state.level) e.c.name += ` · CORRUPTION ${this.state.level}`; this.bossEnemy = e; e.onDeath = () => { g.ui.boss(null); g.ui.toast('Gardien neutralisé — sécurisez le réacteur', 'good'); this.doors.forEach((d) => { if (d.a.locked) d.want = true; }); };
       }
       return;
     }
@@ -148,7 +156,7 @@ export class Dungeon implements Nav {
   private addCrate(x: number, y: number, z: number, rng: Rng) {
     const o = model('crate'); o.position.set(x, y, z); o.rotation.y = rng.range(-0.15, 0.15); this.group.add(o);
     const col = box(x, y + 0.5, z, 1, 1, 1); this.cols.boxes.push(col);
-    this.breakable(o, new THREE.Vector3(x, y + 0.5, z), 0.62, 30, col, 'thud', () => { const n = 1 + (Math.random() < 0.4 ? 1 : 0); for (let i = 0; i < n; i++) this.g.pickups.drop(rng.weighted<ItemId>({ scrap: 4, plastic: 2, gear: 2, harpoon: 3, cell: 2, medkit: 1 }), 1, new THREE.Vector3(x, y + 0.5, z)); });
+    this.breakable(o, new THREE.Vector3(x, y + 0.5, z), 0.62, 30, col, 'thud', () => { const n = 1 + (Math.random() < 0.4 ? 1 : 0); for (let i = 0; i < n; i++) this.g.pickups.drop(rng.weighted<ItemId>({ scrap: 4, plastic: 2, gear: 2, harpoon: 3, cell: 2, medkit: 1, ...(this.site.tier >= 4 ? { titanium: 3, shell: 2 } : {}) }), 1, new THREE.Vector3(x, y + 0.5, z)); });
   }
   private addCrystal(x: number, z: number, rng: Rng) {
     const o = model('crystal'), s = rng.range(0.9, 1.5); o.position.set(x, 0, z); o.rotation.y = rng.next() * 6; o.scale.setScalar(s); this.group.add(o);
@@ -183,14 +191,15 @@ export class Dungeon implements Nav {
         if (open) return;
         open = true; lamp.power = 0; this.state.looted.add(id); this.g.audio.play('loot');
         const g = this.g, inv = g.inv;
-        if (r.kind === 'key') { this.state.key = true; g.ui.toast('Carte d’accès récupérée', 'good'); inv.add('medkit'); inv.add('harpoon', 4); }
+        if (r.kind === 'key') { this.state.key = true; g.ui.toast('Carte d’accès récupérée', 'good'); inv.add('medkit'); inv.add('harpoon', 4); inv.add('data', 2); }
         else if (r.kind === 'special') {
           if (this.site.id === 'wreck' && !g.weapons.owned.has('plasma')) { g.weapons.owned.add('plasma'); g.weapons.mag.plasma = 30; g.weapons.select('plasma'); g.ui.toast('Fusil à impulsion récupéré ! [2]', 'good'); inv.add('cell', 4); }
           else { inv.add('relic', 2); inv.add('cell', 3); }
-          if (this.site.id === 'temple') inv.add('core');
-          inv.add('circuit', 2);
+          if (this.site.theme === 'temple') inv.add('core');
+          inv.add('circuit', 2); inv.add('data', 3);
         } else {
-          for (let i = 0; i < 3; i++) { const k = rng.weighted<ItemId>({ gear: 3, circuit: 3, cell: 3, harpoon: 4, medkit: 2, crystal: 2, ingot: 3, relic: 1 }); inv.add(k, k === 'harpoon' ? 3 : k === 'ingot' ? 2 : 1); }
+          for (let i = 0; i < 3; i++) { const k = rng.weighted<ItemId>({ gear: 3, circuit: 3, cell: 3, harpoon: 4, medkit: 2, crystal: 2, ingot: 3, relic: 1, ...(this.site.tier >= 3 ? { servo: 2, battery: 2 } : {}), ...(this.site.tier >= 4 ? { titanium: 3, shell: 2 } : {}), ...(this.site.tier >= 6 ? { alloy: 2, torp: 2 } : {}) }); inv.add(k, k === 'harpoon' ? 3 : k === 'titanium' ? 5 : k === 'ingot' ? 2 : 1); }
+          inv.add('data', 1 + (this.state.level > 1 ? 1 : 0));
         }
       },
     });
