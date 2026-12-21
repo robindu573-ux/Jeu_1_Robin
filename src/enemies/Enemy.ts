@@ -24,6 +24,8 @@ export class Enemy implements Target {
   radius: number; hp: number; alive = true; team = 'foe' as const;
   state: State = 'patrol';
   gone = false;
+  /** Les gardiens dorment, invulnérables, jusqu'à l'entrée du joueur dans l'arène. */
+  awake: boolean;
   /** Cible alternative (machines de la base lors des raids). */
   prey: Target | null = null;
   nav: Nav | null = null;
@@ -36,7 +38,7 @@ export class Enemy implements Target {
   private tmp = new THREE.Vector3();
 
   constructor(private g: Game, public kind: EnemyKind, p: THREE.Vector3) {
-    this.c = CONF[kind];
+    this.c = CONF[kind]; this.awake = !this.c.boss;
     this.hp = this.c.hp; this.radius = this.c.r;
     this.pos.copy(p); this.home.copy(p); this.goal.copy(p);
     const G = this.g3;
@@ -61,6 +63,7 @@ export class Enemy implements Target {
 
   hurt(dmg: number, kind: HitKind, at: THREE.Vector3, dir: THREE.Vector3) {
     if (!this.alive) return;
+    if (!this.awake) { this.g.fx.sparks(at, dir.clone().negate(), 10, [0.4, 0.7, 1], this.g.isWet(at)); return; }
     const mech = this.kind === 'drone' || this.kind === 'sentinel';
     if (this.state === 'patrol' && kind !== 'turret') dmg *= 1.6; // attaque surprise
     this.hp -= dmg; this.flash = 1;
@@ -130,7 +133,7 @@ export class Enemy implements Target {
       return;
     }
     const target = this.prey?.alive && !(pl.alive && pl.eye.distanceTo(this.pos) < 9) ? this.prey.pos : pl.eye;
-    if ((this.losT -= dt) < 0) { this.losT = 0.15 + Math.random() * 0.1; this.sees = this.prey?.alive ? true : pl.alive && !pl.hidden && this.canSee(pl.eye); }
+    if ((this.losT -= dt) < 0) { this.losT = 0.15 + Math.random() * 0.1; this.sees = this.prey?.alive ? true : this.awake && pl.alive && !pl.hidden && this.canSee(pl.eye); }
     if (this.sees) this.last.copy(target);
     const dist = target.distanceTo(this.pos);
 
@@ -210,7 +213,7 @@ export class Enemy implements Target {
     }
     if (this.kind === 'leviathan' && (this.special -= dt * rage) <= 0 && this.sees) { this.special = 6; for (let i = 0; i < 7; i++) this.shoot(target, 0.45, 11); }
   }
-  provoke() { this.last.copy(this.g.player.eye); this.set('attack'); return this; }
+  provoke() { this.awake = true; this.last.copy(this.g.player.eye); this.set('attack'); return this; }
 
   private animate(dt: number) {
     const G = this.g3, sp = this.vel.length(), t = this.t + this.phase;

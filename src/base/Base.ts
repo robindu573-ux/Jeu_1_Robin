@@ -55,7 +55,7 @@ export class Base {
     for (const k of this.tiles) {
       const [x, z] = k.split(',').map(Number); mx = Math.max(mx, Math.hypot(x, z));
       ((x * 7 + z * 3) % 5 === 0 || x >= 3 ? w : t).push(P(x * S, z * S)); f.push(P(x * S, z * S));
-      this.deckCols.push(box(x * S, -0.66, z * S, S, 1.32, S));
+      this.deckCols.push(box(x * S, -1.15, z * S, S, 2.3, S));
       for (const d of [0, 3] as Dir[]) if (!this.tiles.has(cellKey(x + DIRS[d][0], z + DIRS[d][1]))) { r.push(P(x * S + DIRS[d][0] * 0.95, z * S + DIRS[d][1] * 0.95, d === 3 ? Math.PI / 2 : 0)); this.deckCols.push(box(x * S + DIRS[d][0] * 0.95, 0.52, z * S + DIRS[d][1] * 0.95, d === 3 ? 0.1 : 2, 1.05, d === 3 ? 2 : 0.1)); }
     }
     this.deck.add(instanced('base_tile', t), instanced('base_wood', w), instanced('base_float', f), instanced('base_rail', r));

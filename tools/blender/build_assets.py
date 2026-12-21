@@ -263,9 +263,9 @@ def base():
         p.box((x, 0, -.18), (.16, 2, .2), "wood", bevel=.02)
     p.build(ao=.3)
     p = Part("base_float")
-    p.cyl((0, -.95, -.72), (0, .95, -.72), .46, "paint_teal", seg=24, bevel=.05)
+    p.cyl((0, -.95, -.86), (0, .95, -.86), .6, "paint_teal", seg=24, bevel=.05)
     for y in (-.5, 0, .5):
-        p.ring((0, y, -.72), (0, 1, 0), .465, .025, "rust", 24, 6)
+        p.ring((0, y, -.86), (0, 1, 0), .605, .025, "rust", 24, 6)
     p.build(ao=.6, dummies=[((0, 0, 0), (2, 2, .1))])
     p = Part("base_rail")
     for x in (-.95, .95):

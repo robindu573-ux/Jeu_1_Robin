@@ -101,7 +101,7 @@ export class Game {
     this.sky.update(0, this.cam.position, 0); this.sky.updateEnvironment(this.scene, 0, true);
     this.ui.menu('start');
   }
-  private startStock() { for (const [k, n] of Object.entries({ harpoon: 12, scrap: 4, plastic: 2, medkit: 1 })) this.inv.add(k as ItemId, n, true); }
+  private startStock() { for (const [k, n] of Object.entries({ harpoon: 16, scrap: 4, plastic: 2, medkit: 1 })) this.inv.add(k as ItemId, n, true); }
   /** Cibles et interactions sont propres à chaque mode (les deux mondes partagent l'origine). */
   private splitTargets() {
     const by: Record<Mode, Set<Target>> = { ocean: this.combat.targets, dungeon: new Set() };
@@ -246,7 +246,7 @@ export class Game {
     this.fade += Math.sign(this.fadeTo - this.fade) * Math.min(dt * 2.2, Math.abs(this.fadeTo - this.fade));
     if (this.onFade && this.fade >= 1) { const f = this.onFade; this.onFade = null; f(); this.fadeTo = 0; }
     const free = i.enabled && p.alive && !this.ui.blocking;
-    p.look();
+    i.edge(dt); p.look();
     if (free) {
       if (i.hit('Tab')) { this.ui.openInventory(); i.pressed.delete('Tab'); }
       if (i.hit('KeyF')) { this.torchOn = !this.torchOn; this.audio.play('click'); }
@@ -382,7 +382,7 @@ export class Game {
   }
   frame(dt: number) {
     if (this.paused) { if (this.time === 0 || this.menuCam) { this.menuCam = true; this.idle(dt); } }
-    else { this.menuCam = false; this.weapons.scene.visible = true; if (this.ui.blocking) { if (this.input.hit('Tab') || this.input.hit('Escape')) this.ui.closeInventory(); } this.update(dt); }
+    else { this.menuCam = false; this.weapons.scene.visible = true; if (this.ui.blocking) { if (this.input.hit('Tab') || this.input.hit('Escape')) { this.ui.closeInventory(); this.input.pressed.clear(); } } this.update(dt); }
     this.render(dt);
     // résolution dynamique : on descend si le GPU ne suit pas
     this.frames++; this.fpsT += dt;

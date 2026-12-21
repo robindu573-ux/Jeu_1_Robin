@@ -5,7 +5,7 @@ import { SITES } from '../world/layout';
 import { WEAPONS } from '../player/Weapons';
 import { clamp } from '../core/util';
 
-const cost = (c: Stock, inv: Inventory) => Object.entries(c).map(([k, n]) => `<span class="${inv.count(k as ItemId) >= n! ? '' : 'no'}">${n} ${ITEMS[k as ItemId].name}</span>`).join(' · ');
+const cost = (c: Stock, inv: Inventory) => Object.entries(c).map(([k, n]) => `<span class="${inv.count(k as ItemId) >= n! ? '' : 'no'}">${ITEMS[k as ItemId].name} ×${n}</span>`).join(' · ');
 interface FishInfo { state: string; depth: number; max: number; tension: number; zone: string; name?: string; luck: number; }
 
 export class Hud {
@@ -68,7 +68,7 @@ export class Hud {
     this.txt('fdp', `${i.zone} · ${i.depth.toFixed(0)} / ${i.max.toFixed(0)} m`); this.e.ften.style.left = clamp(i.tension / 1.1, 0, 1) * 100 + '%';
   }
   build(sel: number | null, inv: Inventory) {
-    this.vis('build', sel !== null); if (sel === null) return;
+    this.vis('build', sel !== null); this.e.hud.classList.toggle('building', sel !== null); if (sel === null) return;
     const b = BUILD[sel], key = sel + JSON.stringify(inv.items);
     if (key === this.buildKey) return; this.buildKey = key;
     this.e.build.innerHTML = `<div style="font-size:19px">${b.name} — ${cost(b.cost, inv)}</div><div style="color:var(--dim)">${b.desc}</div>
@@ -97,7 +97,7 @@ export class Hud {
       dead: ['Perdu<br>en mer', 'Le courant vous a ramené à la base. Un quart de vos matériaux a coulé.'],
       end: ['La mer<br>se calme', `Les trois réacteurs sont sécurisés. ${g.stats.kills} créatures abattues, ${g.stats.caught} prises remontées, ${g.stats.built} constructions. Vous pouvez continuer à explorer.`],
     }[kind];
-    m.innerHTML = `<div><h1>${T[0]}</h1><p class="sub">${T[1]}</p><div class="b"><button class="main" data-go>${{ start: g.hasSave ? 'Continuer' : 'Prendre la mer', pause: 'Reprendre', dead: 'Se réveiller à la base', end: 'Continuer' }[kind]}</button>${g.hasSave && kind !== 'dead' ? '<button data-new>Nouvelle partie</button>' : ''}</div>
+    m.innerHTML = `<div><h1>${T[0]}</h1><p class="sub">${T[1]}${matchMedia('(pointer: coarse)').matches ? '<br><br>Ce jeu se joue au clavier et à la souris, sur ordinateur.' : ''}</p><div class="b"><button class="main" data-go>${{ start: g.hasSave ? 'Continuer' : 'Prendre la mer', pause: 'Reprendre', dead: 'Se réveiller à la base', end: 'Continuer' }[kind]}</button>${g.hasSave && kind !== 'dead' ? '<button data-new>Nouvelle partie</button>' : ''}</div>
       <div class="opts"><label for="q">Qualité</label><select id="q">${['Basse', 'Moyenne', 'Haute'].map((n, i) => `<option value="${i}" ${g.quality === i ? 'selected' : ''}>${n}</option>`).join('')}</select>
       <label for="v">Volume</label><input id="v" type="range" min="0" max="1" step=".05" value="${g.volume}"><label for="s">Sensibilité</label><input id="s" type="range" min=".0006" max=".005" step=".0001" value="${g.player?.sens ?? 0.0021}"></div>
       <div class="keys">${[['ZQSD / WASD', 'se déplacer, piloter'], ['Souris', 'viser · clic : tirer · clic droit : épauler'], ['Espace / C', 'sauter, monter / descendre'], ['Maj', 'courir, nager vite, moteur à fond'], ['E', 'interagir'], ['R', 'recharger'], ['1 2 3 / molette', 'harpon, impulsion, couteau'], ['F', 'lampe torche'], ['B', 'construire'], ['Tab', 'inventaire et fabrication'], ['V', 'sonar'], ['H', 'se soigner']].map(([k, d]) => `<span><kbd>${k}</kbd></span><span>${d}</span>`).join('')}</div></div>`;

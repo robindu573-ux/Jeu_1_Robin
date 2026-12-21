@@ -159,7 +159,9 @@ export class Weapons {
     const right = new THREE.Vector3(Math.cos(p.yaw), 0, -Math.sin(p.yaw)), o = p.eye.clone();
     // départ décalé vers le canon, convergence sur le point visé
     const h = g.phys.ray(o, dir, 60), aim = o.clone().addScaledVector(dir, h ? Math.max(h.dist, 2) : 60), clear = !h || h.dist > 1.4;
-    const from = clear ? o.clone().addScaledVector(p.dir, 0.55).addScaledVector(right, 0.13 * (1 - p.aim)).add(new THREE.Vector3(0, -0.1 * (1 - p.aim * 0.5), 0)) : o;
+    let from = clear ? o.clone().addScaledVector(p.dir, 0.55).addScaledVector(right, 0.13 * (1 - p.aim)).add(new THREE.Vector3(0, -0.1 * (1 - p.aim * 0.5), 0)) : o;
+    // canon gêné par un angle de mur : on tire depuis l'œil
+    { const v = aim.clone().sub(from), l = v.length(), b = g.phys.ray(from, v.divideScalar(l), l); if (b && b.dist < l - 0.5) from = o.clone(); }
     const wet = g.isWet(o);
     g.combat.fire(this.current, from, aim.sub(from).normalize(), this.current === 'harpoon' ? (wet ? 40 : 62) : 58, d.dmg * g.power);
     g.audio.play(this.current); this.kickV += 13 * (this.current === 'harpoon' ? 1 : 0.75);

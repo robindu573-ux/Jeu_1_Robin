@@ -3,6 +3,8 @@ import type { Game } from '../Game';
 import type { ColliderSet } from '../core/Collision';
 import type { HitKind, Target } from './Combat';
 import { clamp, damp, lerp } from '../core/util';
+import { env } from '../render/glsl';
+import { waveHeight } from '../world/waves';
 
 const R = 0.32, H = 1.75, EYE = 1.62;
 export class Player {
@@ -73,7 +75,9 @@ export class Player {
       const top = surf - this.pos.y - EYE + 0.16; // position d'équilibre : yeux juste au-dessus de l'eau
       if (top < 0.5 && w.y > -0.5) w.y = clamp(top * 3.5, -3, 3) + (top > 0.05 ? w.y : 0);
       else if (up === 0 && f === 0) w.y += 0.12;
-      this.vel.lerp(w, damp(3.2, dt));
+      const vy = this.vel.y; this.vel.lerp(w, damp(3.2, dt));
+      // à la surface, le corps suit la houle (vitesse verticale de la vague)
+      if (top < 0.5 && top > -0.9 && w.y > -0.5 && !g.dungeon) { const e = 0.05, dv = (g.ocean.height(this.pos.x, this.pos.z) - waveHeight(this.pos.x, this.pos.z, g.ocean.time - e, env.uAmp.value)) / e; this.vel.y = vy + (clamp(dv + top * 5, -3, 3) - vy) * damp(14, dt); }
       if (this.vel.lengthSq() > 2 && (this.swimT -= dt) < 0) { this.swimT = sprint ? 0.7 : 1.1; g.audio.play('swim', 0.7); if (this.headUnder) g.fx.bubbles(this.eye.clone().addScaledVector(d, 0.5).add(new THREE.Vector3(0, -0.3, 0)), 3, 0.3); }
       this.move(dt, 0.2);
     } else {

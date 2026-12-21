@@ -77,7 +77,7 @@ export class Dungeon implements Nav {
     this.corePos.set(cx, 1.4, cz); this.core = model('reactor'); this.core.position.set(cx, 0, cz); this.group.add(this.core);
     this.cols.boxes.push(box(cx, 2.5, cz, 2.9, 5, 2.9));
     this.lamps.push({ pos: new THREE.Vector3(cx, 2.6, cz), phase: 0, kind: 'core', color: new THREE.Color(0.35, 0.7, 1), power: 60 });
-    this.inter.push({ pos: this.corePos, r: 3.6, label: () => (this.state.cleared ? 'Remonter à la surface' : this.bossFought && !this.bossEnemy?.alive ? 'Sécuriser le réacteur' : null), use: () => { if (this.state.cleared) g.leaveDungeon(true); else g.secure(this); } });
+    this.inter.push({ pos: this.corePos, r: 3.6, label: () => (this.state.cleared ? 'Remonter à la surface' : !this.bossEnemy?.alive ? 'Sécuriser le réacteur' : null), use: () => { if (this.state.cleared) g.leaveDungeon(true); else g.secure(this); } });
 
     for (const n in m) this.group.add(instanced(n, m[n], { cast: !n.endsWith('_ceil') && !n.endsWith('_floor'), override: { em_lamp: this.lampMat } }));
     g.scene.add(this.group);
@@ -199,12 +199,16 @@ export class Dungeon implements Nav {
 
   roomAt(p: THREE.Vector3) { return this.cell.get(`${Math.round(p.x / CELL)},${Math.round(p.z / CELL)}`) ?? -1; }
   private door(a: number, b: number) { return this.doors.find((d) => d.link === (a < b ? `${a}-${b}` : `${b}-${a}`)); }
-  waypoint(from: THREE.Vector3, to: THREE.Vector3) {
+  /** Prochaine porte à franchir sur le plus court chemin. */
+  nextDoor(from: THREE.Vector3, to: THREE.Vector3) {
     const a = this.roomAt(from), b = this.roomAt(to);
     if (a === b || a < 0 || b < 0) return null;
     const seen = bfs(this.plan.rooms, b), prev = seen.get(a)?.prev;
     if (prev === undefined || prev < 0) return null;
-    const d = this.door(a, prev);
+    return this.door(a, prev) ?? null;
+  }
+  waypoint(from: THREE.Vector3, to: THREE.Vector3) {
+    const d = this.nextDoor(from, to);
     if (!d) return null;
     if (d.open < 0.8) return from; // porte close : on attend
     const dx = d.pos.x - from.x, dz = d.pos.z - from.z, horiz = Math.abs(d.col.x1 - d.col.x0) < 1;
