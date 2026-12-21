@@ -1,0 +1,988 @@
+"""Génère tous les modèles 3D de Deep Drift (Blender headless via bpy).
+
+Convention : +Y Blender = avant = -Z three.js ; Z Blender = haut.
+Usage : python build_assets.py [boat weapons base dungeon creatures props sites]
+"""
+import math
+import os
+import random
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bpy  # noqa: E402,F401  (doit précéder mathutils)
+from mathutils import Matrix, Vector  # noqa: E402
+
+from kit import Part, export, reset  # noqa: E402
+
+sin, cos, pi = math.sin, math.cos, math.pi
+
+
+# ============================================================ BATEAU
+def hull_section(t, L, W, H, n=9):
+    """Section de coque à l'abscisse t (0 = poupe, 1 = proue), demi-section bâbord -> tribord."""
+    y = (t - .45) * L
+    w = W / 2 * (1 - max(0, (t - .5) / .5) ** 2.4) * (.88 + .12 * min(1, t * 5))
+    top = H * (1 + .55 * max(0, t - .45) ** 1.6 * 2)
+    keel = -H * .62 * (1 - max(0, (t - .72) / .28) ** 2 * 1.35)
+    pts = []
+    for i in range(n):
+        a = -1 + 2 * i / (n - 1)
+        s = abs(a)
+        x = w * math.copysign(min(1, s * 1.25) ** (.62 + .5 * t), a)
+        z = keel + (top - keel) * (max(0, s - .12) / .88) ** 1.9
+        pts.append((x, y, z))
+    return pts
+
+
+def boat():
+    L, W, H = 9.0, 3.2, 1.0
+    p = Part("boat", uv_swap=("wood",))
+    T = [i / 18 for i in range(19)]
+    secs = [hull_section(t, L, W, H, 17) for t in T]
+    p.loft(secs, "paint_navy", double=.06)
+    p.loft([secs[0], [(x, y, H * .62) for x, y, z in secs[0]]], "paint_navy")
+    # ligne de flottaison et liston
+    for side in (0, -1):
+        p.tube([Vector(s[side]) + Vector((0, 0, .03)) for s in secs], .06, "wood", 8)
+        p.tube([Vector(s[side]) * 1 + Vector((.02 if side else -.02, 0, -.3)) for s in secs[:-1]], .035, "rubber", 6)
+    # pont
+    deck = []
+    for t, s in zip(T, secs):
+        w = abs(s[0][0]) - .05
+        deck.append([(-max(w, .0), s[0][1], .42), (0, s[0][1], .43), (max(w, .0), s[0][1], .42)])
+    p.loft(deck, "wood")
+    # cabine : montants + parois basses, vitres sur le haut
+    cx, y0, y1, z0, z1 = 1.05, -.2, 1.9, .42, 2.62
+    for x in (-cx, cx):
+        p.box((x, (y0 + y1) / 2, .92), (.08, y1 - y0, 1.0), "paint_white")
+        for y in (y0 + .05, (y0 + y1) / 2, y1 - .05):
+            p.box((x, y, 1.95), (.09, .1, 1.2), "paint_white")
+        p.box((x, (y0 + y1) / 2, 2.52), (.09, y1 - y0, .12), "paint_white")
+        for ya in (y0 + .58, y1 - .58):
+            p.box((x, ya, 1.94), (.02, .9, 1.04), "glass", bevel=0)
+    p.box((0, y1, .95), (2.18, .08, 1.06), "paint_white")
+    for x in (-.36, .36):
+        p.box((x, y1, 1.96), (.07, .08, 1.0), "paint_white")
+    p.box((0, y1, 2.52), (2.18, .09, .12), "paint_white")
+    for x in (-.71, 0, .71):
+        p.box((x, y1, 1.96), (.62, .02, .96), "glass", bevel=0)
+    for x in (-.8, .8):  # fond ouvert (entrée)
+        p.box((x, y0, 1.52), (.55, .08, 2.2), "paint_white")
+    p.box((0, y0, 2.45), (1.1, .08, .3), "paint_white")
+    p.box((0, .85, 2.66), (2.5, 2.6, .1), "paint_orange", bevel=.04)
+    # console
+    p.box((0, 1.6, .95), (1.9, .5, 1.02), "gunmetal", bevel=.03)
+    p.box((0, 1.52, 1.5), (1.9, .5, .07), "rubber", bevel=.02, rot=(16, 0, 0))
+    p.box((.62, 1.6, 1.66), (.44, .08, .3), "gunmetal", bevel=.02, rot=(-14, 0, 0))
+    p.box((.62, 1.555, 1.66), (.38, .01, .24), "em_screen", bevel=0, rot=(-14, 0, 0))
+    for i in range(4):
+        p.cyl((-.78 + i * .13, 1.42, 1.51), (-.78 + i * .13, 1.41, 1.56), .014, "em_amber" if i % 2 else "em_red", seg=8)
+    p.box((-.55, 1.48, 1.62), (.04, .04, .22), "gunmetal", rot=(-20, 0, 0)).ball((-.55, 1.44, 1.74), .035, "rubber", 10)
+    p.cyl((0, 1.45, 1.42), (0, 1.25, 1.48), .03, "gunmetal")
+    # mât, projecteurs, antenne, radar
+    p.cyl((0, .1, 2.7), (0, .1, 4.3), .05, "paint_white", r2=.03)
+    p.box((0, .1, 3.5), (1.1, .05, .05), "paint_white").box((0, .1, 3.9), (.5, .1, .08), "gunmetal")
+    p.cyl((-.8, -.2, 2.7), (-.85, -.3, 4.6), .01, "gunmetal", seg=6)
+    p.ball((0, .1, 4.36), .06, "em_red", 10)
+    for x in (-.7, .7):
+        p.cyl((x, 1.95, 2.8), (x, 2.12, 2.8), .11, "gunmetal", r2=.13, bevel=.01).cyl((x, 2.12, 2.8), (x, 2.13, 2.8), .11, "em_white")
+    # bastingage avant
+    for side in (0, -1):
+        rail = [Vector(s[side]) + Vector((.06 if side == 0 else -.06, 0, .62)) for s in secs[11:-1]]
+        p.tube(rail, .022, "gunmetal", 6)
+        for r in rail[::2]:
+            p.cyl(r, r - Vector((0, 0, .6)), .018, "gunmetal", seg=6)
+    # portique de treuil (poupe)
+    for x in (-1.0, 1.0):
+        p.cyl((x, -3.5, .42), (x * .75, -3.95, 2.5), .06, "paint_yellow", seg=12)
+        p.cyl((x, -2.7, .42), (x * .8, -3.8, 2.0), .035, "paint_yellow", seg=8)
+    p.cyl((-.8, -3.95, 2.5), (.8, -3.95, 2.5), .06, "paint_yellow", seg=12)
+    p.cyl((0, -3.95, 2.45), (0, -3.95, 2.2), .03, "gunmetal").ring((0, -3.95, 2.14), (1, 0, 0), .09, .03, "gunmetal", 16)
+    for x in (-.42, .42):
+        p.box((x, -2.6, .72), (.06, .5, .62), "gunmetal")
+    p.box((0, -2.6, .45), (1.0, .7, .06), "tread")
+    p.box((.62, -2.6, .75), (.3, .34, .34), "paint_orange", bevel=.04)
+    # accastillage : moteur, bouées, caisses, cordages
+    p.box((0, -4.0, .42), (.5, .4, .6), "gunmetal", bevel=.06)
+    for x, y in ((-1.62, -1.6), (1.62, -1.6), (-1.6, 1.0), (1.6, 1.0)):
+        p.ring((x, y, .42), (1, 0, 0), .24, .1, "rubber", 20, 10)
+    p.box((-1.05, -1.7, .68), (.6, .9, .5), "wood", bevel=.02).box((-1.05, -1.7, .95), (.66, .96, .05), "wood")
+    for i in range(4):
+        p.ring((1.05, -1.5, .47 + i * .045), (0, 0, 1), .26 - i * .015, .026, "coral", 20, 6)
+    p.ring((-1.12, .8, 1.5), (1, 0, 0), .26, .06, "paint_orange", 20, 8)
+    p.build(ao=.7)
+
+    p = Part("boat_wheel", uv=2)
+    p.ring((0, 0, 0), (0, 1, 0), .23, .02, "wood", 28).cyl((0, .02, 0), (0, -.03, 0), .05, "gunmetal")
+    for i in range(6):
+        a = i / 6 * 2 * pi
+        p.cyl((0, 0, 0), (cos(a) * .3, 0, sin(a) * .3), .012, "wood", seg=8).ball((cos(a) * .3, 0, sin(a) * .3), .02, "wood", 8)
+    p.build(ao=.1)
+    p = Part("winch_drum", uv=2)
+    p.cyl((-.36, 0, 0), (.36, 0, 0), .11, "coral", seg=20)
+    for i in range(11):
+        p.ring((-.3 + i * .06, 0, 0), (1, 0, 0), .12, .03, "coral", 18, 6)
+    for x in (-.36, .36):
+        p.cyl((x - .02, 0, 0), (x + .02, 0, 0), .24, "gunmetal", seg=24)
+    p.build(ao=.2)
+    p = Part("boat_prop", uv=2)
+    p.cyl((0, .1, 0), (0, -.1, 0), .06, "gunmetal", r2=.03)
+    for i in range(3):
+        a = i / 3 * 360
+        p.xf = Matrix.Rotation(math.radians(a), 4, "Y")
+        p.box((0, 0, .17), (.13, .02, .24), "gunmetal", rot=(0, 0, 32))
+    p.build(ao=.1)
+    export("boat")
+
+
+# ============================================================ ARMES
+def glove(p, side=1):
+    """Main gantée serrant un cylindre vertical à l'origine ; avant-bras vers l'arrière."""
+    for i, z in enumerate((.034, .011, -.012, -.034)):
+        R = .034 - i * .0012
+        arc = [(cos(a) * R * side, sin(a) * R + .004, z) for a in [math.radians(-35 + k * 27) for k in range(9)]]
+        p.tube(arc, .0125, "rubber", 10, r_end=.0095)
+        p.ball(arc[-1], .0095, "rubber", 10)
+        p.ball(arc[2], .0145, "rubber", 10)
+    p.ball((.03 * side, -.03, 0), (.021, .034, .05), "rubber", 16, rot=(8, 0, -25 * side))
+    p.tube([(.02 * side, -.048, .02), (-.006 * side, -.045, .042), (-.028 * side, -.022, .052), (-.034 * side, .008, .05)], .0155, "rubber", 10, r_end=.0105)
+    p.ball((-.034 * side, .008, .05), .0105, "rubber", 10)
+    d = Vector((.42 * side, -1, -.42)).normalized()
+    a = Vector((.036 * side, -.055, -.012))
+    p.tube([a, a + d * .05, a + d * .1, a + d * .24, a + d * .45], .027, "rubber", 16, r_end=.052)
+    return a, d
+
+
+def weapons():
+    for nm, side in (("hand_r", 1), ("hand_l", -1)):
+        p = Part(nm)
+        a, d = glove(p, side)
+        p.build(remesh=.0032, decimate=.16, angle=70, ao=.05)
+        p = Part(nm + "_cuff")
+        c = a + d * .085
+        p.ring(c, d, .036, .009, "gunmetal", 24, 8)
+        p.ring(a + d * .16, d, .043, .006, "paint_orange", 24, 8)
+        w = c + Vector((0, 0, .04))
+        p.box(w, (.045, .05, .014), "gunmetal", bevel=.004, rot=(22, 0, -22 * side)).box(w + Vector((0, 0, .008)), (.034, .036, .003), "em_cyan", bevel=0, rot=(22, 0, -22 * side))
+        p.build(ao=.05)
+
+    # --- fusil-harpon pneumatique ---
+    p = Part("harpoon_gun", uv=2.5)
+    p.cyl((0, -.16, .075), (0, .5, .075), .021, "gunmetal", seg=24, bevel=.003)
+    p.cyl((0, .46, .075), (0, .53, .075), .029, "gunmetal", seg=24, bevel=.005)
+    for y in (.08, .22, .36):
+        p.ring((0, y, .075), (0, 1, 0), .023, .0055, "paint_orange", 24)
+    p.cyl((0, -.1, .022), (0, .3, .022), .027, "paint_yellow", seg=24, bevel=.012)   # réservoir d'air
+    p.ball((0, .3, .022), (.026, .03, .026), "gunmetal", 16)
+    p.cyl((0, .32, .022), (0, .36, .03), .009, "gunmetal")
+    p.tube([(0, .35, .03), (.02, .385, .045), (.022, .36, .07), (.012, .33, .08)], .0055, "rubber", 8)
+    p.box((0, -.14, .062), (.056, .16, .085), "gunmetal", bevel=.012)
+    p.box((0, -.13, .11), (.034, .13, .02), "gunmetal", bevel=.006)
+    p.box((0, -.17, -.035), (.034, .048, .13), "rubber", bevel=.012, rot=(-12, 0, 0))
+    p.box((0, -.115, -.005), (.01, .07, .008), "gunmetal", bevel=.002).box((0, -.08, .01), (.01, .008, .035), "gunmetal", bevel=.002)
+    p.box((0, -.125, .012), (.007, .01, .03), "paint_orange", bevel=.002, rot=(15, 0, 0))
+    p.box((0, -.3, .05), (.03, .2, .03), "gunmetal", bevel=.008).box((0, -.41, .025), (.04, .03, .12), "rubber", bevel=.012)
+    p.cyl((.03, -.13, .075), (.044, -.13, .075), .022, "paint_white", seg=24, bevel=.003).cyl((.044, -.13, .075), (.0455, -.13, .075), .018, "em_amber", seg=24)
+    p.cyl((-.03, .0, .045), (-.055, .0, .045), .034, "gunmetal", seg=24, bevel=.004)   # moulinet
+    p.cyl((-.034, .0, .045), (-.052, .0, .045), .036, "paint_yellow", seg=24)
+    for s in (-1, 1):
+        p.box((s * .012, .02, .124), (.004, .012, .024), "gunmetal", bevel=.001)
+    p.box((0, .47, .112), (.004, .01, .022), "gunmetal", bevel=.001).ball((0, .47, .125), .004, "em_red", 8)
+    p.rivets((.0285, -.2, .09), (.0285, -.08, .09), 4, "gunmetal", r=.005, axis=(1, 0, 0))
+    p.build(ao=.08)
+    p = Part("harpoon_bolt", uv=3)
+    p.cyl((0, -.3, 0), (0, .3, 0), .0095, "gunmetal", seg=10).cyl((0, .29, 0), (0, .4, 0), .019, "blade", r2=.0008, seg=8)
+    for i in range(3):
+        p.xf = Matrix.Rotation(i / 3 * 2 * pi, 4, "Y")
+        p.box((0, .27, .017), (.003, .07, .012), "gunmetal", bevel=.001, rot=(24, 0, 0)).box((0, -.27, .014), (.002, .06, .02), "paint_orange", bevel=0)
+    p.build(ao=.03)
+
+    # --- fusil à impulsion ---
+    p = Part("plasma_gun", uv=2.5)
+    p.box((0, -.02, .07), (.062, .32, .078), "gunmetal", bevel=.014)
+    p.box((0, -.02, .118), (.04, .28, .022), "paint_white", bevel=.007)
+    p.box((0, .16, .062), (.05, .16, .055), "paint_white", bevel=.012)
+    p.box((0, .21, .024), (.03, .12, .03), "rubber", bevel=.009)
+    p.cyl((0, .2, .076), (0, .4, .076), .016, "gunmetal", seg=20)
+    for i in range(5):
+        p.ring((0, .26 + i * .03, .076), (0, 1, 0), .023, .0065, "gunmetal", 24)
+    for i in range(4):
+        p.ring((0, .275 + i * .03, .076), (0, 1, 0), .0175, .005, "em_cyan", 20)
+    p.cyl((0, .4, .076), (0, .45, .076), .024, "gunmetal", r2=.029, seg=20, bevel=.004).cyl((0, .449, .076), (0, .452, .076), .02, "em_cyan", seg=20)
+    for a in range(3):
+        t = a / 3 * 2 * pi + pi / 2
+        p.box((cos(t) * .03, .37, .076 + sin(t) * .03), (.009, .16, .009), "gunmetal", bevel=.002)
+    for s in (-1, 1):
+        p.box((s * .0325, -.02, .075), (.004, .16, .022), "em_cyan", bevel=.001)
+        for i in range(5):
+            p.box((s * .033, -.08 + i * .03, .075), (.008, .006, .03), "gunmetal", bevel=.001)
+    p.box((0, -.12, -.035), (.034, .046, .13), "rubber", bevel=.012, rot=(-12, 0, 0))
+    p.box((0, -.065, -.005), (.01, .07, .008), "gunmetal", bevel=.002).box((0, -.03, .01), (.01, .008, .04), "gunmetal", bevel=.002)
+    p.box((0, -.075, .012), (.007, .01, .03), "paint_orange", bevel=.002, rot=(15, 0, 0))
+    p.box((0, -.26, .062), (.042, .18, .06), "paint_white", bevel=.014).box((0, -.355, .05), (.046, .026, .1), "rubber", bevel=.012)
+    p.box((0, -.02, .137), (.022, .13, .014), "gunmetal", bevel=.003).ring((0, -.05, .165), (0, 1, 0), .02, .0035, "gunmetal", 24)
+    p.box((.026, -.1, .134), (.022, .04, .02), "gunmetal", bevel=.003, rot=(-20, 0, 0)).box((.026, -.1215, .137), (.017, .002, .014), "em_green", bevel=0, rot=(-20, 0, 0))
+    p.tube([(-.03, -.12, .08), (-.05, -.03, .06), (-.044, .08, .05), (-.026, .14, .058)], .006, "rubber", 8)
+    p.build(ao=.08)
+    p = Part("plasma_cell", uv=2.5)
+    p.cyl((0, 0, -.06), (0, 0, .035), .021, "gunmetal", seg=20, bevel=.004).cyl((0, 0, -.045), (0, 0, .015), .0225, "em_cyan", seg=20)
+    for i in range(4):
+        t = i / 4 * 2 * pi
+        p.box((cos(t) * .022, sin(t) * .022, -.014), (.007, .007, .07), "gunmetal", bevel=.001)
+    p.build(ao=.03)
+
+    # --- couteau ---
+    p = Part("knife", uv=3)
+    prof = [(-.005, .06), (.02, .06), (.021, .17), (.012, .215), (-.004, .235), (-.009, .2), (-.011, .12)]
+    p.loft([[(-.0022, y, z) for z, y in prof], [(.0022, y, z) for z, y in prof]], "blade", close=True, caps=True)
+    for i in range(6):
+        p.box((0, .085 + i * .013, .0215), (.005, .008, .006), "blade", bevel=0, rot=(45, 0, 0))
+    p.cyl((0, -.06, .005), (0, .055, .005), .0145, "rubber", seg=14, bevel=.004)
+    for i in range(6):
+        p.ring((0, -.045 + i * .016, .005), (0, 1, 0), .0145, .0025, "rubber", 14, 6)
+    p.box((0, .056, .005), (.014, .012, .062), "gunmetal", bevel=.004).cyl((0, -.075, .005), (0, -.058, .005), .016, "paint_orange", seg=14, bevel=.004)
+    p.build(ao=.04)
+    export("weapons")
+
+
+# ============================================================ BASE & MACHINES (cellule 2 m, origine au sol)
+def base():
+    p = Part("base_tile", uv_swap=("wood",))
+    p.box((0, 0, -.04), (1.98, 1.98, .07), "tread", bevel=.01)
+    for x in (-.9, .9):
+        p.box((x, 0, -.19), (.12, 2, .22), "rust", bevel=.02).box((0, x, -.19), (2, .1, .2), "rust", bevel=.02)
+    for x in (-.88, .88):
+        for y in (-.88, .88):
+            p.cyl((x, y, -.01), (x, y, .008), .03, "gunmetal", seg=6)
+    p.build(ao=.4)
+    p = Part("base_wood", uv_swap=())
+    for i in range(8):
+        p.box((0, -.875 + i * .25, -.04), (1.99, .238, .07), "wood", bevel=.01)
+    for x in (-.8, .8):
+        p.box((x, 0, -.18), (.16, 2, .2), "wood", bevel=.02)
+    p.build(ao=.3)
+    p = Part("base_float")
+    p.cyl((0, -.95, -.72), (0, .95, -.72), .46, "paint_teal", seg=24, bevel=.05)
+    for y in (-.5, 0, .5):
+        p.ring((0, y, -.72), (0, 1, 0), .465, .025, "rust", 24, 6)
+    p.build(ao=.6, dummies=[((0, 0, 0), (2, 2, .1))])
+    p = Part("base_rail")
+    for x in (-.95, .95):
+        p.cyl((x, 0, 0), (x, 0, 1.05), .03, "paint_yellow", seg=10)
+    for z in (.55, 1.05):
+        p.cyl((-1, 0, z), (1, 0, z), .025, "paint_yellow", seg=10)
+    p.box((0, 0, .06), (2, .02, .12), "paint_yellow", bevel=0)
+    p.build(ao=.2)
+
+    # abri 6 x 4 m
+    p = Part("base_cabin")
+    X, Y, Z = 3, 2, 2.7
+    def corrug(a, b, z0, z1):
+        a, b = Vector((*a, 0)), Vector((*b, 0))
+        d = b - a
+        n = Vector((d.y, -d.x, 0)).normalized()
+        k = max(2, int(d.length / .07))
+        row = [a + d * i / k + n * .025 * sin(i * pi / 2 + .7) for i in range(k + 1)]
+        p.loft([[(*v.xy, z0 + (z1 - z0) * j / 4) for v in row] for j in range(5)], "paint_teal", double=.02)
+    corrug((-X, Y), (X, Y), 0, Z)
+    corrug((-X, -Y), (-X, Y), 0, Z)
+    corrug((X, Y), (X, -Y), 0, Z)
+    corrug((-X, -Y), (-.7, -Y), 0, Z)
+    corrug((.7, -Y), (1.2, -Y), 0, Z)
+    corrug((2.5, -Y), (X, -Y), 0, Z)
+    corrug((1.2, -Y), (2.5, -Y), 0, 1.0)
+    corrug((1.2, -Y), (2.5, -Y), 1.9, Z)
+    corrug((-.7, -Y), (.7, -Y), 2.2, Z)
+    p.box((1.85, -Y, 1.45), (1.3, .02, .9), "glass", bevel=0)
+    for x0, x1, z0, z1 in ((1.2, 2.5, 1.0, 1.9), (-.7, .7, 0, 2.2)):
+        for x in (x0, x1):
+            p.box((x, -Y, (z0 + z1) / 2), (.09, .12, z1 - z0 + .09), "gunmetal")
+        for z in ([z0, z1] if z0 else [z1]):
+            p.box(((x0 + x1) / 2, -Y, z), (x1 - x0, .12, .09), "gunmetal")
+    for x in (-X, X):
+        for y in (-Y, Y):
+            p.box((x, y, Z / 2), (.14, .14, Z), "rust", bevel=.02)
+    p.box((0, -.15, Z + .06), (6.5, 4.9, .1), "rust", bevel=.02)
+    for i in range(6):
+        p.box((-2.75 + i * 1.1, -.15, Z + .14), (.08, 4.9, .07), "rust")
+    # panneaux solaires, antenne, lampe, mobilier
+    for x in (-1.6, .2):
+        p.box((x, 0, Z + .45), (1.6, 1.0, .04), "solar", rot=(-24, 0, 0)).box((x, .02, Z + .42), (1.68, 1.08, .03), "gunmetal", rot=(-24, 0, 0))
+        p.box((x, .35, Z + .3), (.05, .05, .5), "gunmetal")
+    p.cyl((2.4, 1.2, Z), (2.4, 1.2, Z + 2.4), .03, "gunmetal").ball((2.4, 1.2, Z + 2.42), .06, "em_red", 10)
+    p.box((0, -Y - .18, 2.42), (.3, .2, .1), "gunmetal").box((0, -Y - .18, 2.36), (.22, .14, .03), "em_amber", bevel=0)
+    p.box((0, 0, Z - .04), (1.2, .12, .06), "gunmetal").box((0, 0, Z - .08), (1.1, .07, .03), "em_white", bevel=0)
+    p.box((-2.3, 1.0, .35), (1.0, 1.8, .12), "wood").box((-2.3, 1.0, .5), (.92, 1.7, .18), "rubber", bevel=.06).box((-2.3, 1.65, .64), (.6, .3, .12), "coral", bevel=.05)
+    p.box((1.5, 1.6, .9), (2.4, .7, .07), "wood")
+    for x in (.45, 2.55):
+        p.box((x, 1.6, .45), (.08, .6, .88), "gunmetal")
+    p.box((1.0, 1.7, 1.2), (.7, .08, .48), "gunmetal", bevel=.02).box((1.0, 1.655, 1.2), (.62, .01, .4), "em_screen", bevel=0)
+    p.box((2.1, 1.6, 1.05), (.4, .3, .22), "paint_orange", bevel=.03)
+    p.build(ao=.9, dummies=[((0, 0, -.1), (8, 6, .1))])
+
+    # convoyeur (sens +Y)
+    p = Part("m_conveyor")
+    for x in (-.52, .52):
+        p.box((x, 0, .48), (.08, 2, .16), "paint_yellow", bevel=.012)
+        for y in (-.8, .8):
+            p.box((x, y, .2), (.07, .07, .4), "gunmetal")
+    for i in range(9):
+        p.cyl((-.48, -.9 + i * .225, .47), (.48, -.9 + i * .225, .47), .05, "gunmetal", seg=12)
+    p.box((0, 0, .52), (.9, 2, .02), "rubber", bevel=0)
+    for y in (-.6, 0, .6):
+        p.box((-.565, y, .48), (.01, .16, .07), "em_amber", bevel=0)
+    p.build(ao=.4, dummies=[((0, 0, -.05), (3, 3, .1))])
+    # filet collecteur
+    p = Part("m_collector")
+    p.box((0, 0, .3), (1.5, 1.7, .5), "paint_teal", bevel=.05)
+    for x in (-.65, .65):
+        p.cyl((x, -.7, .5), (x, -1.9, 1.9), .05, "paint_yellow", seg=10)
+    p.cyl((-.75, -1.9, 1.9), (.75, -1.9, 1.9), .06, "gunmetal")
+    for i in range(9):
+        t = i / 8
+        p.cyl((-.62 + t * 1.24, -1.9, 1.9), (-.55 + t * 1.1, -1.75, .1), .008, "coral", seg=5)
+        p.cyl((-.62, -1.9 + .15 * t, 1.9 - 1.8 * t), (.62, -1.9 + .15 * t, 1.9 - 1.8 * t), .008, "coral", seg=5)
+    p.box((0, .3, .62), (.9, .9, .16), "gunmetal", bevel=.03).box((0, .72, .6), (.8, .2, .3), "rubber").box((.5, -.3, .58), (.14, .14, .05), "em_green")
+    p.build(ao=.5, dummies=[((0, 0, -.05), (2, 2, .1))])
+    # trieur
+    p = Part("m_sorter")
+    p.box((0, 0, .3), (1.5, 1.5, .5), "gunmetal", bevel=.05)
+    for x in (-.6, .6):
+        p.box((x, 0, 1.0), (.14, .5, 1.0), "paint_orange", bevel=.03)
+    p.box((0, 0, 1.5), (1.5, .6, .24), "paint_orange", bevel=.05).box((0, 0, 1.36), (.8, .3, .04), "em_red", bevel=0)
+    p.box((0, -.31, 1.5), (.7, .02, .14), "em_cyan", bevel=0)
+    for d in ((0, .85), (.85, 0), (-.85, 0), (0, -.85)):
+        p.box((d[0], d[1], .5), (.9 if d[1] else .3, .3 if d[1] else .9, .05), "rubber", bevel=.01)
+    p.build(ao=.6, dummies=[((0, 0, -.05), (3, 3, .1))])
+    # fonderie / recycleur
+    p = Part("m_smelter")
+    p.box((0, 0, .18), (1.8, 1.8, .34), "gunmetal", bevel=.04)
+    p.cyl((0, .1, .34), (0, .1, 1.5), .72, "rust", r2=.6, seg=28, bevel=.04)
+    for z in (.55, 1.0, 1.4):
+        p.ring((0, .1, z), (0, 0, 1), .72 - (z - .34) * .1, .035, "gunmetal", 28, 6)
+    p.cyl((0, .1, 1.5), (0, .1, 1.75), .5, "gunmetal", r2=.3, seg=24).cyl((.1, .2, 1.7), (.1, .2, 2.7), .13, "rust", seg=16)
+    p.ring((.1, .2, 2.7), (0, 0, 1), .14, .03, "gunmetal", 16, 6)
+    p.box((0, -.62, .85), (.62, .2, .5), "gunmetal", bevel=.03).box((0, -.725, .85), (.44, .02, .32), "em_lava", bevel=0)
+    for i in range(4):
+        p.box((-.165 + i * .11, -.74, .85), (.025, .02, .36), "gunmetal", bevel=0)
+    for y in (-.9, .9):
+        p.box((0, y, .5), (.9, .2, .1), "rubber").box((0, y * .92, .72), (1.0, .2, .08), "paint_yellow")
+    p.tube([(.7, .1, .5), (.86, .1, .7), (.86, .1, 1.3), (.6, .1, 1.45)], .06, "gunmetal", 10)
+    p.build(ao=.7, dummies=[((0, 0, -.05), (3, 3, .1))])
+    # stockage
+    p = Part("m_storage")
+    p.box((0, 0, .75), (1.7, 1.7, 1.3), "paint_teal", bevel=.04)
+    for x in (-.85, .85):
+        for y in (-.85, .85):
+            p.box((x, y, .75), (.14, .14, 1.46), "gunmetal", bevel=.02)
+    for i in range(5):
+        for s in (-1, 1):
+            p.box((-.6 + i * .3, s * .86, .75), (.06, .05, 1.1), "paint_teal", bevel=.01)
+    p.box((0, 0, 1.45), (.9, .9, .1), "rubber", bevel=.02).box((0, -.9, 1.1), (.4, .02, .16), "em_green", bevel=0)
+    p.build(ao=.6, dummies=[((0, 0, -.05), (3, 3, .1))])
+    # générateur houlomoteur + rotor
+    p = Part("m_generator")
+    p.box((0, 0, .2), (1.8, 1.8, .36), "gunmetal", bevel=.04)
+    p.cyl((0, -.7, .95), (0, .7, .95), .6, "paint_orange", seg=28, bevel=.06)
+    for y in (-.45, -.15, .15, .45):
+        p.ring((0, y, .95), (0, 1, 0), .6, .03, "gunmetal", 28, 6)
+    for x in (-.5, .5):
+        p.box((x, 0, .45), (.2, 1.3, .3), "rust", bevel=.03)
+    p.box((.55, -.6, 1.45), (.36, .36, .4), "gunmetal", bevel=.03).box((.55, -.79, 1.48), (.24, .01, .2), "em_green", bevel=0)
+    p.cyl((-.4, .4, 1.4), (-.4, .4, 2.1), .07, "gunmetal", seg=12)
+    p.tube([(.5, .5, 1.3), (.7, .7, 1.1), (.8, .8, .5), (.8, .8, .3)], .04, "rubber", 8)
+    p.build(ao=.7, dummies=[((0, 0, -.05), (3, 3, .1))])
+    p = Part("m_rotor", uv=2)
+    p.cyl((0, .06, 0), (0, -.1, 0), .1, "gunmetal", seg=16, bevel=.02)
+    for i in range(6):
+        p.xf = Matrix.Rotation(i / 6 * 2 * pi, 4, "Y")
+        p.box((0, -.02, .29), (.12, .02, .42), "gunmetal", rot=(0, 0, 30))
+    p.build(ao=.15)
+    # tourelle
+    p = Part("m_turret")
+    p.cyl((0, 0, 0), (0, 0, .25), .8, "gunmetal", r2=.7, seg=28, bevel=.03).cyl((0, 0, .25), (0, 0, .95), .32, "paint_white", r2=.26, seg=24)
+    p.ring((0, 0, .95), (0, 0, 1), .3, .06, "gunmetal", 24)
+    for i in range(6):
+        a = i / 6 * 2 * pi
+        p.cyl((cos(a) * .6, sin(a) * .6, .24), (cos(a) * .6, sin(a) * .6, .29), .05, "gunmetal", seg=6)
+    p.build(ao=.5, dummies=[((0, 0, -.05), (3, 3, .1))])
+    p = Part("m_turret_head", uv=1.5)
+    p.box((0, 0, .2), (.5, .7, .36), "paint_white", bevel=.07).box((0, -.3, .2), (.4, .24, .28), "gunmetal", bevel=.04)
+    for x in (-.17, .17):
+        p.cyl((x, .3, .2), (x, 1.05, .2), .05, "gunmetal", seg=16, bevel=.006)
+        for i in range(4):
+            p.ring((x, .5 + i * .12, .2), (0, 1, 0), .055, .015, "em_cyan" if i % 2 else "gunmetal", 16, 6)
+    p.box((0, .36, .3), (.16, .04, .1), "em_red", bevel=.01)
+    for s in (-1, 1):
+        p.box((s * .3, 0, .12), (.1, .3, .36), "gunmetal", bevel=.03)
+    p.build(ao=.3)
+    export("base")
+
+
+# ============================================================ DONJONS (panneau 4 x 5 m, face vers -Y)
+PW, PH, DW, DH = 4.0, 5.0, 2.4, 3.2
+ROOM = [((0, -2, -.05), (6, 4, .1)), ((0, -2, PH + .05), (6, 4, .1))]
+
+
+def slab(p, m, door):
+    if not door:
+        p.box((0, .15, PH / 2), (PW, .3, PH), m, div=.5)
+    else:
+        w = (PW - DW) / 2
+        for s in (-1, 1):
+            p.box((s * (DW + w) / 2, .15, DH / 2), (w, .3, DH), m, div=.5)
+        p.box((0, .15, (PH + DH) / 2), (PW, .3, PH - DH), m, div=.45)
+
+
+def frame(p, m, d=.12):
+    for s in (-1, 1):
+        p.box((s * (DW / 2 + .02), .15, DH / 2), (.2, .3 + 2 * d, DH), m, bevel=.03)
+    p.box((0, .15, DH + .04), (DW + .24, .3 + 2 * d, .22), m, bevel=.03)
+    for s in (-1, 1):
+        for y in (-d - .01, .31 + d):
+            p.box((s * (DW / 2 + .02), y, 1.9), (.05, .02, .7), "em_door", bevel=0)
+
+
+def dungeon():
+    # épave : tôles rivetées
+    for door in (0, 1):
+        p = Part("w_door" if door else "w_wall")
+        slab(p, "rust", door)
+        for x in (-1.9, 1.9) if door else (-1.9, -.65, .65, 1.9):
+            p.box((x, -.1, PH / 2), (.07, .2, PH), "rust", bevel=.01).box((x, -.2, PH / 2), (.22, .03, PH), "rust", bevel=.008)
+        for z in (3.7, 4.5) if door else (1.2, 3.7):
+            p.box((0, -.05, z), (PW, .1, .1), "rust", bevel=.015)
+            p.rivets((-1.8, -.0, z + .16), (1.8, 0, z + .16), 16, "rust", r=.03)
+        if not door:
+            p.box((0, -.02, .5), (PW, .05, 1.0), "paint_teal", bevel=.01)
+        p.tube([(-2, -.32, 4.25), (0, -.32, 4.25), (2, -.32, 4.25)], .09, "paint_orange" if door else "rust", 12)
+        p.tube([(-2, -.24, 4.02), (2, -.24, 4.02)], .045, "gunmetal", 8)
+        if door:
+            frame(p, "gunmetal")
+        p.build(ao=1.6, dummies=ROOM)
+    p = Part("w_floor")
+    p.box((0, 0, -.1), (4, 4, .2), "tread", div=.8)
+    for x in (-1.98, 1.98):
+        p.box((x, 0, .01), (.05, 4, .03), "rust", bevel=.005)
+    p.build(ao=0)
+    p = Part("w_ceil")
+    p.box((0, 0, .1), (4, 4, .2), "rust", div=.8)
+    for y in (-1.3, 0, 1.3):
+        p.box((0, y, -.15), (4, .06, .3), "rust", bevel=.01).box((0, y, -.3), (4, .2, .03), "rust", bevel=.008)
+    p.build(ao=1)
+
+    # bunker : béton + acier
+    for door in (0, 1):
+        p = Part("b_door" if door else "b_wall")
+        slab(p, "concrete", door)
+        if door:
+            frame(p, "gunmetal", .16)
+            for s in (-1, 1):
+                p.box((s * 1.72, -.08, PH / 2), (.4, .18, PH), "concrete", bevel=.04)
+        else:
+            for x in (-1.84, 1.84):
+                p.box((x, -.1, PH / 2), (.32, .24, PH), "concrete", bevel=.05)
+            p.box((0, -.05, .22), (3.36, .14, .44), "concrete", bevel=.03).box((0, -.04, 2.0), (3.36, .06, .12), "paint_yellow", bevel=.01)
+            p.box((0, -.06, 3.25), (2.6, .14, .9), "gunmetal", bevel=.03)
+            for i in range(9):
+                p.box((0, -.145, 2.9 + i * .088), (2.4, .03, .05), "gunmetal", bevel=0, rot=(35, 0, 0))
+        p.box((0, -.2, 4.45), (4, .3, .05), "gunmetal", bevel=.008)
+        for i, z in enumerate((4.52, 4.52, 4.53)):
+            p.tube([(-2, -.12 - i * .08, z), (-.7, -.12 - i * .08, z + .02 * (i - 1)), (2, -.12 - i * .08, z)], .032, ("rubber", "paint_orange", "rubber")[i], 8)
+        p.build(ao=1.6, dummies=ROOM)
+    p = Part("b_floor")
+    p.box((0, 0, -.1), (4, 4, .2), "concrete", div=.8)
+    p.box((0, 0, .004), (.5, 4, .01), "gunmetal", bevel=0)
+    for i in range(20):
+        p.box((0, -1.9 + i * .2, .014), (.44, .06, .02), "gunmetal", bevel=0)
+    p.build(ao=0)
+    p = Part("b_ceil")
+    p.box((0, 0, .1), (4, 4, .2), "concrete", div=.8)
+    for x in (-1.85, 1.85):
+        p.box((x, 0, -.18), (.3, 4, .36), "concrete", bevel=.04)
+    p.build(ao=1)
+
+    # temple : blocs gravés + veines bioluminescentes
+    for door in (0, 1):
+        p = Part("t_door" if door else "t_wall")
+        slab(p, "temple", door)
+        p.box((0, -.12, 4.7), (4, .34, .5), "temple", bevel=.06)
+        if door:
+            for s in (-1, 1):
+                p.box((s * 1.5, .15, DH / 2), (.44, .8, DH), "temple", bevel=.05).box((s * 1.5, -.27, DH / 2), (.08, .03, DH - .5), "em_door", bevel=0)
+            p.box((0, .15, DH + .3), (3.7, .9, .6), "temple", bevel=.06)
+            for i in range(5):
+                p.ring((0, -.31, DH + .3), (0, 1, 0), .06 + i * .045, .008, "em_bio", 20, 4)
+        else:
+            p.box((0, -.1, .3), (4, .3, .6), "temple", bevel=.06)
+            for x in (-1.8, 1.8):
+                p.box((x, -.14, 2.5), (.4, .3, 4.2), "temple", bevel=.05)
+            rng = random.Random(5)
+            for k in range(3):
+                x, z, pts = -1.0 + k, .6, []
+                while z < 4.4:
+                    pts.append((x, -.005, z))
+                    x += rng.uniform(-.25, .25)
+                    z += rng.uniform(.2, .5)
+                p.tube(pts, .022, "em_bio", 5, r_end=.006)
+        p.build(ao=1.6, dummies=ROOM)
+    p = Part("t_floor")
+    p.box((0, 0, -.1), (4, 4, .2), "temple", div=.8)
+    p.build(ao=0)
+    p = Part("t_ceil")
+    p.box((0, 0, .1), (4, 4, .2), "rock", div=.8)
+    for i in range(7):
+        rng = random.Random(i)
+        x, y, l = rng.uniform(-1.7, 1.7), rng.uniform(-1.7, 1.7), rng.uniform(.3, 1.0)
+        p.cyl((x, y, .1), (x + .05, y, -l), .16 + l * .1, "rock", r2=.01, seg=9)
+    p.build(ao=1)
+
+    # piliers
+    p = Part("w_pillar")
+    p.box((0, 0, 2.5), (.1, .5, 5), "rust", bevel=.01)
+    for y in (-.25, .25):
+        p.box((0, y, 2.5), (.5, .06, 5), "rust", bevel=.01)
+    for z in (.1, 4.9):
+        p.box((0, 0, z), (.8, .8, .2), "gunmetal", bevel=.03)
+    p.build(ao=1, dummies=ROOM[:0])
+    p = Part("b_pillar")
+    p.box((0, 0, 2.5), (.8, .8, 5), "concrete", div=.4)
+    for z in (.5, 4.4):
+        p.box((0, 0, z), (.88, .88, .16), "gunmetal", bevel=.02)
+    p.box((0, 0, 1.7), (.83, .83, .3), "paint_yellow", bevel=.01)
+    p.build(ao=1)
+    p = Part("t_pillar")
+    rows = []
+    for i in range(21):
+        z = i / 20 * 5
+        R = .42 + .16 * (abs(z - 2.5) / 2.5) ** 4
+        rows.append([(cos(a / 32 * 2 * pi) * (R + .028 * cos(a / 32 * 2 * pi * 8)), sin(a / 32 * 2 * pi) * (R + .028 * cos(a / 32 * 2 * pi * 8)), z) for a in range(32)])
+    p.loft(rows, "temple", close=True, caps=True)
+    p.box((0, 0, .15), (1.4, 1.4, .3), "temple", bevel=.05).box((0, 0, 4.85), (1.4, 1.4, .3), "temple", bevel=.05)
+    for z in (1.2, 3.8):
+        p.ring((0, 0, z), (0, 0, 1), .45, .03, "em_bio", 32, 6)
+    p.build(ao=1)
+
+    # porte coulissante
+    p = Part("door_leaf")
+    p.box((0, 0, DH / 2), (DW, .12, DH), "gunmetal", bevel=.02)
+    for s in (-1, 1):
+        for z in (.55, 1.6, 2.65):
+            p.box((0, s * .07, z), (DW - .3, .05, .78), "paint_grey", bevel=.025)
+        for i in range(7):
+            p.box((-.96 + i * .32, s * .1, 1.6), (.13, .012, .26), "paint_orange", bevel=0, rot=(0, 28, 0))
+        p.box((0, s * .1, 2.3), (.5, .02, .1), "em_door", bevel=0)
+    p.build(ao=.4)
+
+    # luminaires
+    p = Part("lamp_wall", uv=2)
+    p.box((0, -.04, 0), (.34, .08, .5), "gunmetal", bevel=.02).cyl((0, -.08, 0), (0, -.13, 0), .12, "em_lamp", seg=16).ball((0, -.13, 0), (.12, .07, .12), "em_lamp", 14)
+    for x in (-.07, .07):
+        p.tube([(x, -.07, -.17), (x, -.22, -.1), (x, -.23, .1), (x, -.07, .17)], .009, "gunmetal", 6)
+    p.tube([(-.16, -.15, 0), (0, -.23, 0), (.16, -.15, 0)], .009, "gunmetal", 6)
+    p.build(ao=.2)
+    p = Part("crystal", uv=1)
+    rng = random.Random(3)
+    p.rock((0, 0, 0), (.5, .5, .2), "rock", 3, sub=3)
+    for i in range(9):
+        a, l = rng.uniform(0, 6.28), rng.uniform(.35, 1.1)
+        d = Vector((cos(a) * rng.uniform(.1, .5), sin(a) * rng.uniform(.1, .5), 1)).normalized()
+        b = Vector((cos(a) * .22, sin(a) * .22, 0))
+        p.cyl(b, b + d * l, .07 + l * .05, "em_bio", r2=.09, seg=6).cyl(b + d * l, b + d * (l + .16), .09, "em_bio", r2=.005, seg=6)
+    p.build(ao=.4, angle=20)
+
+    # coffre
+    p = Part("chest")
+    p.box((0, 0, .3), (1.2, .7, .56), "gunmetal", bevel=.04)
+    for x in (-.45, .45):
+        p.box((x, 0, .3), (.1, .75, .6), "paint_orange", bevel=.02)
+    p.box((0, 0, .57), (1.08, .58, .02), "em_amber", bevel=0)
+    for x in (-.62, .62):
+        p.tube([(x, -.15, .35), (x * 1.08, -.12, .4), (x * 1.08, .12, .4), (x, .15, .35)], .018, "gunmetal", 6)
+    p.build(ao=.4, dummies=[((0, 0, -.05), (3, 3, .1))])
+    p = Part("chest_lid")  # pivot : arête arrière
+    p.box((0, -.35, .1), (1.24, .74, .18), "gunmetal", bevel=.05)
+    for x in (-.45, .45):
+        p.box((x, -.35, .1), (.1, .78, .22), "paint_orange", bevel=.02)
+    p.box((0, -.73, .06), (.2, .05, .16), "em_door", bevel=.01)
+    p.build(ao=.3)
+
+    # mobilier
+    p = Part("crate")
+    p.box((0, 0, .5), (.94, .94, .94), "wood", bevel=.01)
+    for x in (-.45, .45):
+        for y in (-.45, .45):
+            p.box((x, y, .5), (.12, .12, 1), "wood", bevel=.012)
+        for z in (.06, .94):
+            p.box((x, 0, z), (.11, .8, .11), "wood", bevel=.012).box((0, x, z), (.8, .11, .11), "wood", bevel=.012)
+    p.build(ao=.4, dummies=[((0, 0, -.05), (3, 3, .1))])
+    p = Part("barrel")
+    p.cyl((0, 0, 0), (0, 0, 1), .34, "paint_orange", seg=24, bevel=.025)
+    for z in (.33, .66):
+        p.ring((0, 0, z), (0, 0, 1), .34, .025, "rust", 24, 6)
+    p.build(ao=.4, dummies=[((0, 0, -.05), (3, 3, .1))])
+    p = Part("console")
+    p.box((0, 0, .45), (1.8, .6, .9), "gunmetal", bevel=.04).box((0, -.12, 1.0), (1.8, .5, .08), "rubber", bevel=.02, rot=(18, 0, 0))
+    p.box((0, .2, 1.45), (1.7, .1, .7), "gunmetal", bevel=.03)
+    for x in (-.42, .42):
+        p.box((x, .14, 1.45), (.72, .02, .5), "em_screen", bevel=0)
+    for i in range(12):
+        p.box((-.75 + i * .136, -.16, 1.045 - .0), (.07, .07, .04), ("em_amber", "gunmetal", "em_red")[i % 3], bevel=.005, rot=(18, 0, 0))
+    p.build(ao=.5, dummies=[((0, 0, -.05), (3, 3, .1))])
+    p = Part("o2_vent")
+    p.cyl((0, 0, 0), (0, 0, .22), .5, "gunmetal", r2=.4, seg=24, bevel=.03).cyl((0, 0, .2), (0, 0, .235), .3, "em_cyan", seg=24)
+    for i in range(5):
+        p.box((-.24 + i * .12, 0, .25), (.03, .7, .03), "gunmetal", bevel=.005)
+    p.build(ao=.3)
+    # réacteur final
+    p = Part("reactor")
+    p.cyl((0, 0, 0), (0, 0, .4), 1.8, "gunmetal", r2=1.6, seg=36, bevel=.05).cyl((0, 0, 4.4), (0, 0, 5), 1.3, "gunmetal", r2=1.7, seg=36, bevel=.05)
+    p.cyl((0, 0, .4), (0, 0, 4.4), .55, "em_core", seg=28)
+    for z in (.5, 1.3, 2.1, 2.9, 3.7, 4.35):
+        p.ring((0, 0, z), (0, 0, 1), .72, .1, "gunmetal", 32, 8)
+    for i in range(6):
+        a = i / 6 * 2 * pi
+        c, s = cos(a), sin(a)
+        p.tube([(c * 1.45, s * 1.45, .3), (c * 1.3, s * 1.3, 1.6), (c * 1.0, s * 1.0, 2.5), (c * 1.3, s * 1.3, 3.5), (c * 1.45, s * 1.45, 4.7)], .1, "paint_white", 10)
+        p.box((c * 1.5, s * 1.5, .55), (.3, .3, .4), "paint_orange", bevel=.04, rot=(0, 0, math.degrees(a)))
+    p.build(ao=.8)
+    export("dungeon")
+
+
+# ============================================================ CRÉATURES
+def fin(p, pts, m, th=.02):
+    p.loft([[(x - th / 2, y, z) for x, y, z in pts], [(x + th / 2, y, z) for x, y, z in pts]], m, close=True, caps=True)
+
+
+def creatures():
+    # baudroie abyssale : corps (tête en +Y), mâchoire, queue
+    p = Part("angler_body")
+    for i in range(13):
+        t = i / 12
+        y = .75 - t * 1.6
+        r = .52 * sin(min(1, t * 1.25 + .28) * pi * .62) * (1 - t * .55)
+        p.ball((0, y, .05 + .06 * sin(t * 3)), (r * .82, .2, r), "skin", 18)
+    for s in (-1, 1):
+        p.ball((s * .28, .58, .32), (.13, .17, .13), "skin", 12)
+    p.build(remesh=.035, decimate=.6, angle=70, ao=.4, noise_amp=.035, noise_freq=5)
+    p = Part("angler_detail")
+    rng = random.Random(1)
+    for s in (-1, 1):
+        p.ball((s * .35, .68, .33), .065, "em_eye", 12)
+        fin(p, [(s * .42, .1, -.1), (s * .45, -.25, .1), (s * .8, -.55, -.05), (s * .75, -.35, -.3)], "skin")
+        for i in range(7):
+            p.cyl((s * (.06 + i * .05), .86 - i * .035, .06), (s * (.06 + i * .05), .9 - i * .03, -.12 - rng.random() * .12), .018, "tooth", r2=.002, seg=6)
+    p.tube([(0, .45, .52), (0, .6, .85), (0, .9, 1.0), (0, 1.15, .85)], .022, "skin", 8, r_end=.01)
+    p.ball((0, 1.17, .78), .075, "em_bio", 12)
+    for i in range(6):
+        p.cyl((0, .25 - i * .16, .5 - i * .035), (0, .1 - i * .17, .82 - i * .06), .025, "tooth", r2=.004, seg=6)
+    for i in range(8):
+        p.ball((.36 - i * .02, .2 - i * .12, -.05 + .05 * sin(i)), .018, "em_bio", 6).ball((-.36 + i * .02, .2 - i * .12, -.05 + .05 * sin(i)), .018, "em_bio", 6)
+    p.build(ao=.2)
+    p = Part("angler_jaw")  # pivot (0,.35,-.1)
+    for i in range(6):
+        a = (i / 5 - .5) * 2.4
+        p.ball((sin(a) * .3, .12 + cos(a) * .4, -.12), (.13, .13, .1), "skin", 12)
+    p.ball((0, .15, -.18), (.3, .38, .1), "skin", 14)
+    p.build(remesh=.03, decimate=.6, angle=70, ao=.3)
+    p = Part("angler_teeth")
+    for i in range(11):
+        a = (i / 10 - .5) * 2.2
+        p.cyl((sin(a) * .33, .13 + cos(a) * .43, -.07), (sin(a) * .34, .15 + cos(a) * .44, .12 + .1 * (i % 2)), .02, "tooth", r2=.002, seg=6)
+    p.build(ao=0)
+    p = Part("angler_tail")  # pivot (0,-.8,0)
+    p.tube([(0, .12, .03), (0, -.15, .02), (0, -.4, 0), (0, -.6, 0)], .2, "skin", 12, r_end=.05)
+    fin(p, [(0, -.45, 0), (0, -.7, .42), (0, -1.05, .5), (0, -.85, 0), (0, -1.0, -.42), (0, -.68, -.32)], "skin", .03)
+    p.build(ao=.3)
+
+    # rampant (crabe abyssal) : corps + patte
+    p = Part("crawler_body")
+    p.ball((0, 0, .0), (.55, .48, .24), "skin", 20).ball((0, .3, -.02), (.3, .3, .16), "skin", 14).ball((0, -.15, .12), (.42, .38, .2), "skin", 16)
+    for i in range(7):
+        a = i / 7 * 2 * pi
+        p.ball((cos(a) * .32, sin(a) * .28, .2), .09, "skin", 8)
+    p.build(remesh=.035, decimate=.6, angle=60, ao=.3, noise_amp=.04, noise_freq=6)
+    p = Part("crawler_detail")
+    for s in (-1, 1):
+        for y, z in ((.5, .12), (.46, .2), (.42, .04)):
+            p.ball((s * (.09 + z * .4), y + .05, z), .035, "em_eye", 10)
+        p.tube([(s * .3, .4, -.05), (s * .5, .72, 0), (s * .34, .98, -.02)], .075, "skin", 10, r_end=.07)
+        p.cyl((s * .34, .95, .03), (s * .14, 1.32, .04), .06, "tooth", r2=.008, seg=8).cyl((s * .36, .95, -.05), (s * .2, 1.24, -.1), .045, "tooth", r2=.008, seg=8)
+    for i in range(6):
+        a = i / 6 * 2 * pi
+        p.cyl((cos(a) * .28, sin(a) * .24 - .08, .22), (cos(a) * .38, sin(a) * .34 - .1, .5), .045, "tooth", r2=.004, seg=6)
+    p.build(ao=.2)
+    p = Part("crawler_leg")  # vers +X
+    p.tube([(0, 0, 0), (.25, 0, .25), (.55, 0, .32)], .07, "skin", 10, r_end=.055)
+    p.ball((.55, 0, .32), .075, "skin", 10).tube([(.55, 0, .32), (.8, 0, .02), (.95, 0, -.45)], .055, "skin", 10, r_end=.012)
+    p.build(ao=.2)
+
+    # drone corrompu
+    p = Part("drone_body", uv=1.5)
+    p.ball((0, 0, 0), .34, "gunmetal", 28).ball((0, .08, 0), (.29, .3, .29), "paint_white", 24)
+    p.cyl((0, .28, 0), (0, .4, 0), .17, "gunmetal", r2=.15, seg=24, bevel=.02).ball((0, .36, 0), (.11, .07, .11), "em_eye", 16)
+    p.box((0, -.05, .33), (.2, .36, .1), "gunmetal", bevel=.03).cyl((.05, -.1, .36), (.07, -.2, .75), .008, "gunmetal", seg=5)
+    for s in (-1, 1):
+        p.box((s * .36, .02, -.08), (.12, .3, .16), "rust", bevel=.03).cyl((s * .36, .1, -.1), (s * .36, .5, -.1), .035, "gunmetal", seg=12).cyl((s * .36, .49, -.1), (s * .36, .505, -.1), .025, "em_eye", seg=10)
+    for i in range(3):
+        a = i / 3 * 2 * pi
+        p.tube([(cos(a) * .15, sin(a) * .15, -.28), (cos(a) * .22, sin(a) * .22, -.45), (cos(a) * .14, sin(a) * .14, -.66)], .025, "rubber", 6, r_end=.006)
+    p.build(ao=.3)
+    p = Part("drone_ring", uv=1.5)
+    p.ring((0, 0, 0), (0, 0, 1), .52, .035, "gunmetal", 40, 8)
+    for i in range(6):
+        a = i / 6 * 2 * pi
+        p.box((cos(a) * .52, sin(a) * .52, 0), (.13, .16, .12), "paint_orange", bevel=.02, rot=(0, 0, math.degrees(a))).box((cos(a) * .59, sin(a) * .59, 0), (.01, .09, .04), "em_eye", bevel=0, rot=(0, 0, math.degrees(a)))
+    p.build(ao=.2)
+
+    # boss : sentinelle
+    p = Part("sentinel_body")
+    p.ball((0, 0, 0), .95, "gunmetal", 36)
+    for i in range(8):
+        a = i / 8 * 2 * pi
+        c, s = cos(a), sin(a)
+        p.box((c * .72, .1, s * .72), (.5, 1.1, .16), "paint_white", bevel=.05, rot=(0, -math.degrees(a) + 90, 0))
+    p.cyl((0, .7, 0), (0, 1.08, 0), .5, "gunmetal", r2=.42, seg=32, bevel=.04).ball((0, 1.0, 0), (.34, .2, .34), "em_eye", 24)
+    p.ring((0, 1.06, 0), (0, 1, 0), .44, .05, "rust", 32)
+    for s in (-1, 1):
+        p.box((s * 1.15, 0, 0), (.5, .7, .6), "rust", bevel=.06)
+        for z in (-.15, .15):
+            p.cyl((s * 1.2, .3, z), (s * 1.2, 1.25, z), .09, "gunmetal", seg=16, bevel=.01).cyl((s * 1.2, 1.24, z), (s * 1.2, 1.26, z), .065, "em_eye", seg=14)
+    for i in range(5):
+        a = i / 5 * 2 * pi
+        p.tube([(cos(a) * .4, sin(a) * .4 - .2, -.8), (cos(a) * .7, sin(a) * .7 - .2, -1.3), (cos(a) * .4, sin(a) * .4 - .2, -1.9)], .07, "rubber", 8, r_end=.015)
+    p.build(ao=.8)
+    p = Part("sentinel_ring")
+    p.ring((0, 0, 0), (0, 0, 1), 1.75, .08, "gunmetal", 56, 8)
+    for i in range(10):
+        a = i / 10 * 2 * pi
+        p.box((cos(a) * 1.75, sin(a) * 1.75, 0), (.3, .4, .26), "paint_orange", bevel=.04, rot=(0, 0, math.degrees(a))).box((cos(a) * 1.91, sin(a) * 1.91, 0), (.02, .2, .1), "em_eye", bevel=0, rot=(0, 0, math.degrees(a)))
+    p.build(ao=.5)
+
+    # poisson (banc)
+    p = Part("fish")
+    rows = []
+    for i in range(9):
+        t = i / 8
+        r = .11 * sin(pi * min(1, t * .9 + .06)) ** .8
+        rows.append([(cos(a / 10 * 2 * pi) * r * .5, .3 - t * .6, sin(a / 10 * 2 * pi) * r) for a in range(10)])
+    p.loft(rows, "fish", close=True, caps=True)
+    fin(p, [(0, -.27, 0), (0, -.45, .13), (0, -.38, 0), (0, -.45, -.13)], "fish", .012)
+    fin(p, [(0, .08, .09), (0, -.08, .18), (0, -.14, .07)], "fish", .01)
+    p.build(ao=0, angle=70)
+    export("creatures")
+
+
+# ============================================================ DÉCORS & DÉBRIS
+def props():
+    for i in range(3):
+        p = Part(f"rock{i}")
+        p.rock((0, 0, 0), ((1, 1.2, .8), (1.1, .8, 1.5), (1.5, 1.1, .6))[i], "rock", i + 1, amp=.55, sub=4)
+        p.build(ao=1, angle=50)
+    rng = random.Random(8)
+    p = Part("coral0")  # branchu
+    def branch(a, d, l, r, n):
+        b = a + d * l
+        p.tube([a, a + d * l * .5 + Vector((rng.uniform(-.03, .03), rng.uniform(-.03, .03), 0)), b], r, "coral", 7, r_end=r * .75)
+        if n == 0:
+            p.ball(b, r * .85, "coral", 6)
+            return
+        for _ in range(2 + (n > 2)):
+            branch(b, (d + Vector((rng.uniform(-.8, .8), rng.uniform(-.8, .8), rng.uniform(0, .5)))).normalized(), l * .78, r * .74, n - 1)
+    branch(Vector((0, 0, -.1)), Vector((0, 0, 1)), .35, .075, 4)
+    p.build(ao=.4, angle=60)
+    p = Part("coral1")  # table
+    p.cyl((0, 0, -.1), (0, 0, .5), .14, "coral", r2=.22, seg=12)
+    p.rock((0, 0, .55), (.95, .85, .13), "coral", 4, amp=.5, sub=4, freq=2)
+    p.build(ao=.5, angle=60)
+    p = Part("coral2")  # tubes
+    for i in range(11):
+        a, r = rng.uniform(0, 6.28), rng.uniform(0, .32)
+        h = rng.uniform(.35, 1.0)
+        b = Vector((cos(a) * r, sin(a) * r, -.1))
+        t = b + Vector((cos(a) * r * .6, sin(a) * r * .6, h))
+        p.cyl(b, t, .06, "coral", r2=.09, seg=10).cyl(t, t + (t - b).normalized() * .004, .065, "em_bio", seg=10)
+    p.build(ao=.4, angle=60)
+    p = Part("kelp")  # ruban 6 m, animé au vertex shader
+    for k in range(4):
+        a0 = k * 1.7
+        cx, cy = cos(a0) * .25, sin(a0) * .25
+        rows = []
+        for i in range(17):
+            t = i / 16
+            w = .13 * sin(pi * min(1, t * .93 + .05)) + .015
+            a = a0 + t * 3.2
+            q = Vector((cx + sin(t * 5 + k) * .16, cy + cos(t * 4 + k) * .16, t * (6 - k * .8)))
+            rows.append([tuple(q + Vector((cos(a) * w, sin(a) * w, 0))), tuple(q + Vector((-sin(a) * .025, cos(a) * .025, 0))), tuple(q - Vector((cos(a) * w, sin(a) * w, 0)))])
+        p.loft(rows, "kelp")
+    p.build(ao=0, angle=80)
+
+    # débris flottants / objets de butin
+    p = Part("d_scrap")
+    p.box((0, 0, 0), (.8, .5, .04), "rust", bevel=.005, rot=(8, 4, 10)).box((.1, .1, .1), (.5, .35, .03), "paint_white", bevel=.005, rot=(-14, 20, 50))
+    p.tube([(-.4, -.2, .05), (0, 0, .16), (.35, .3, .06)], .035, "rust", 8).ring((-.15, .15, .1), (.3, .2, 1), .14, .03, "gunmetal", 16, 6)
+    p.build(ao=.3)
+    p = Part("d_plastic")
+    p.cyl((0, -.3, 0), (0, .25, 0), .15, "paint_teal", seg=16, bevel=.04).cyl((0, .25, 0), (0, .33, 0), .05, "paint_white", seg=12)
+    p.box((.3, 0, 0), (.24, .4, .3), "paint_yellow", bevel=.04).tube([(.3, -.1, .15), (.3, -.05, .24), (.3, .1, .24), (.3, .14, .15)], .025, "paint_yellow", 8)
+    p.build(ao=.3)
+    p = Part("d_gear")
+    p.cyl((0, 0, -.05), (0, 0, .05), .2, "gunmetal", seg=24, bevel=.01).cyl((0, 0, -.09), (0, 0, .09), .07, "rust", seg=14)
+    for i in range(12):
+        a = i / 12 * 2 * pi
+        p.box((cos(a) * .22, sin(a) * .22, 0), (.07, .05, .09), "gunmetal", bevel=.006, rot=(0, 0, math.degrees(a)))
+    p.build(ao=.2)
+    p = Part("d_ingot")
+    p.loft([[(-.2, -.1, 0), (.2, -.1, 0), (.2, .1, 0), (-.2, .1, 0)], [(-.16, -.065, .1), (.16, -.065, .1), (.16, .065, .1), (-.16, .065, .1)]], "blade", close=True, caps=True)
+    p.build(ao=.1)
+    p = Part("d_relic", uv=2)
+    p.loft([[(cos(a / 16 * 2 * pi) * r, sin(a / 16 * 2 * pi) * r, z) for a in range(16)] for r, z in ((.1, 0), (.13, .03), (.06, .08), (.17, .22), (.19, .32), (.12, .43), (.09, .46), (.12, .5))], "gold", close=True, caps=True)
+    p.ring((0, 0, .3), (0, 0, 1), .19, .012, "em_bio", 20, 6)
+    p.build(ao=.2)
+    p = Part("d_core", uv=2)
+    p.ball((0, 0, .2), .13, "em_core", 20)
+    for i in range(3):
+        a = i / 3 * pi
+        p.ring((0, 0, .2), (cos(a), sin(a), .3), .19, .016, "gunmetal", 28, 6)
+    p.build(ao=0)
+    p = Part("d_med", uv=2)
+    p.box((0, 0, .12), (.34, .24, .2), "paint_white", bevel=.03).box((0, 0, .225), (.14, .045, .01), "em_red", bevel=0).box((0, 0, .225), (.045, .14, .01), "em_red", bevel=0)
+    p.build(ao=.1)
+    p = Part("d_circuit", uv=2)
+    p.box((0, 0, .03), (.34, .24, .02), "paint_teal", bevel=.003)
+    for x, y, s in ((-.08, .04, .08), (.08, -.04, .06), (.1, .06, .04), (-.1, -.07, .04)):
+        p.box((x, y, .05), (s, s, .025), "gunmetal", bevel=.003)
+    p.box((0, -.09, .045), (.2, .01, .006), "em_green", bevel=0)
+    p.build(ao=.05)
+    p = Part("hook", uv=2)  # grappin du treuil
+    p.cyl((0, 0, .05), (0, 0, .4), .035, "gunmetal", seg=10).ring((0, 0, .45), (1, 0, 0), .05, .015, "gunmetal", 14, 6)
+    for i in range(4):
+        a = i / 4 * 2 * pi
+        p.tube([(cos(a) * r, sin(a) * r, z) for r, z in ((.02, .08), (.12, 0), (.2, .06), (.22, .18))], .02, "gunmetal", 7, r_end=.004)
+    p.build(ao=.1)
+    p = Part("palm")
+    tr = [(.0, 0, -.5), (.1, 0, 1), (.35, 0, 2.6), (.8, 0, 4.2), (1.3, 0, 5.4)]
+    p.tube(tr, .19, "wood", 10, r_end=.11)
+    for i in range(11):
+        a = i / 11 * 2 * pi + .2 * (i % 2)
+        dr = 1 if i % 2 else .75
+        rows = []
+        for k in range(9):
+            t = k / 8
+            q = Vector((1.3 + cos(a) * t * 2.5, sin(a) * t * 2.5, 5.4 + .7 * sin(t * 2.2) - t * t * 2.2 * dr))
+            w = .34 * sin(pi * min(1, t * .85 + .12))
+            sd = Vector((-sin(a), cos(a), 0)) * w
+            rows.append([tuple(q + sd - Vector((0, 0, w * .5))), tuple(q), tuple(q - sd - Vector((0, 0, w * .5)))])
+        p.loft(rows, "leaf")
+    p.build(ao=1.2, angle=60)
+    export("props")
+
+
+# ============================================================ SITES EXTÉRIEURS
+def sites():
+    # épave : cargo brisé, 46 m
+    p = Part("site_wreck")
+    L, W, H = 46, 9, 5
+    T = [i / 30 for i in range(31)]
+    for a, b, sh, tilt in ((0, 15, (0, -3, 0), 9), (17, 31, (4.5, 3, -.6), -17)):
+        p.xf = Matrix.Translation(sh) @ Matrix.Rotation(math.radians(tilt), 4, "Y")
+        secs = [hull_section(t, L, W, H, 21) for t in T[a:b]]
+        rng = random.Random(a)
+        jag = secs[-1] if a == 0 else secs[0]
+        for k, q in enumerate(jag):
+            jag[k] = (q[0], q[1] + rng.uniform(-1.2, 1.2), q[2])
+        p.loft(secs, "rust", double=.12)
+        dk = [[(-abs(s[0][0]) + .1, s[0][1], 3.6), (0, s[0][1], 3.65), (abs(s[0][0]) - .1, s[0][1], 3.6)] for s in secs[:-1] if abs(s[0][0]) > .2]
+        p.loft(dk, "wood", double=.12)
+        for s in secs[1:-1:2]:
+            if abs(s[0][0]) > .4:
+                p.tube([Vector(q) * .985 for q in s], .1, "rust", 6)
+        for side in (0, -1):
+            r = [Vector(s[side]) + Vector((0, 0, .9)) for s in secs[:-1]]
+            p.tube(r, .04, "rust", 5)
+            for q in r[::2]:
+                p.cyl(q, q - Vector((0, 0, .95)), .035, "rust", seg=5)
+        if a == 0:
+            p.box((0, -14, 5.6), (6, 7, 4), "paint_white", bevel=.1).box((0, -13.4, 8.7), (5, 4.6, 2.4), "paint_white", bevel=.1)
+            for i in range(5):
+                p.box((-2 + i, -11.08, 9), (.7, .06, .8), "gunmetal", bevel=.05)
+            p.cyl((0, -17, 7), (0, -17.8, 11.5), 1.0, "paint_orange", r2=.85, seg=24)
+            p.cyl((0, -13, 9.5), (.6, -13, 15), .14, "rust", r2=.06)
+        else:
+            p.cyl((0, 9, 3.6), (0, 9, 11), .22, "rust", r2=.12).cyl((0, 9, 9.5), (0, 3, 7), .12, "rust")
+            p.box((0, 5, 4.1), (4, 4, 1.0), "rust", bevel=.05)
+    p.build(ao=4)
+
+    # bunker englouti
+    p = Part("site_bunker")
+    rows = []
+    for i in range(11):
+        a = i / 10 * pi / 2
+        R, z = 9 * cos(a), 5.2 * sin(a)
+        rows.append([(cos(k / 40 * 2 * pi) * max(R, .01), sin(k / 40 * 2 * pi) * max(R, .01), z) for k in range(40)])
+    p.loft(rows, "concrete", close=True)
+    for i in range(8):
+        a = i / 8 * 2 * pi + pi / 8
+        p.box((cos(a) * 8.4, sin(a) * 8.4, 1.4), (2.2, 1.2, 4), "concrete", bevel=.12, rot=(0, 0, math.degrees(a)))
+    p.box((0, -9, 2), (5.4, 5, 4.6), "concrete", bevel=.15).box((0, -9.5, 4.45), (6, 6, .5), "concrete", bevel=.1)
+    for x in (-3.4, 3.4):
+        p.box((x, -13, 1.2), (.7, 6, 3.4), "concrete", bevel=.1, rot=(0, 0, 0))
+    p.cyl((3, 2, 4), (3, 2, 7.5), .5, "rust", seg=18).cyl((-3.5, 1, 3.6), (-3.5, 1, 9), .12, "rust").ring((3, 2, 7.5), (0, 0, 1), .55, .1, "gunmetal", 20)
+    p.ring((0, 0, 5.1), (0, 0, 1), 1.2, .14, "gunmetal", 28)
+    for x in (-2.2, 2.2):
+        p.box((x, -11.56, 3.7), (.5, .1, .24), "em_red", bevel=.02)
+    p.build(ao=2.5)
+
+    # temple abyssal : pyramide à degrés + colonnade
+    p = Part("site_temple")
+    for i in range(6):
+        w = 24 - i * 3.6
+        p.box((0, 0, i * 1.8 - .4), (w, w, 2.0), "temple", div=2)
+    p.box((0, -9, 2.6), (7, 8, 5.6), "temple", div=1.5).box((0, -9.4, 5.8), (8.4, 9.4, .9), "temple", bevel=.12)
+    for i in range(7):
+        p.box((0, -14.6 - i * .8, .8 - i * .42), (6, .9, .8), "temple", bevel=.04)
+    for i in range(6):
+        for s in (-1, 1):
+            y = -14 - i * 4
+            h = (7, 6.6, 3.1, 7, 4.4, 1.8)[i] if s > 0 else (7, 7, 6.2, 2.4, 5.6, 3.6)[i]
+            p.cyl((s * 6, y, -1.5), (s * 6, y, h), .8, "temple", r2=.66, seg=18).box((s * 6, y, -.3), (2.2, 2.2, .8), "temple", bevel=.08)
+            for z in (1.2, 2.2):
+                if z < h - .3:
+                    p.ring((s * 6, y, z), (0, 0, 1), .79 - z * .012, .05, "em_bio", 24, 6)
+    p.ball((0, 0, 11.4), .9, "em_bio", 20)
+    for i in range(4):
+        a = i / 4 * 2 * pi + pi / 4
+        p.box((cos(a) * 1.6, sin(a) * 1.6, 11), (.6, .6, 3), "temple", bevel=.06, rot=(sin(a) * 14, -cos(a) * 14, 45))
+    for i in range(6):
+        p.ring((0, -13.42, 4.9), (0, 1, 0), .1 + i * .085, .015, "em_bio", 28, 5)
+    p.build(ao=2.5)
+
+    # sas d'entrée commun (face vers -Y)
+    p = Part("hatch")
+    p.box((0, .2, 1.6), (3.4, .5, 3.6), "gunmetal", bevel=.08)
+    p.cyl((0, -.02, 1.6), (0, -.22, 1.6), 1.25, "rust", seg=36, bevel=.03).ring((0, -.2, 1.6), (0, 1, 0), 1.25, .1, "gunmetal", 36)
+    for i in range(8):
+        a = i / 8 * 2 * pi
+        p.cyl((cos(a) * 1.02, -.2, 1.6 + sin(a) * 1.02), (cos(a) * 1.02, -.32, 1.6 + sin(a) * 1.02), .08, "gunmetal", seg=6)
+    p.ring((0, -.42, 1.6), (0, 1, 0), .4, .04, "paint_yellow", 28).cyl((0, -.2, 1.6), (0, -.44, 1.6), .06, "gunmetal")
+    for i in range(3):
+        a = i / 3 * pi
+        p.cyl((cos(a) * .4, -.42, 1.6 + sin(a) * .4), (-cos(a) * .4, -.42, 1.6 - sin(a) * .4), .025, "paint_yellow", seg=8)
+    for x in (-1.45, 1.45):
+        p.ball((x, -.1, 3.1), .13, "em_door", 12).box((x, -.07, 1.6), (.08, .03, 2.2), "em_door", bevel=0)
+    p.build(ao=.8)
+    export("sites")
+
+
+GROUPS = {"boat": boat, "weapons": weapons, "base": base, "dungeon": dungeon, "creatures": creatures, "props": props, "sites": sites}
+
+if __name__ == "__main__":
+    want = sys.argv[1:] or list(GROUPS)
+    if len(want) == 1:
+        reset()
+        GROUPS[want[0]]()
+        print("ok", want[0], flush=True)
+    else:  # un processus Blender par groupe
+        procs = [subprocess.Popen([sys.executable, __file__, g]) for g in want]
+        sys.exit(max(p.wait() for p in procs))

@@ -1,0 +1,172 @@
+import * as THREE from 'three';
+import type { Game } from '../Game';
+import { assembly, model, ownMaterial } from '../core/Assets';
+import { clamp, damp, lerp, smooth } from '../core/util';
+
+export type WeaponId = 'harpoon' | 'plasma' | 'knife';
+interface Def { name: string; dmg: number; rate: number; mag: number; reload: number; ammo: 'harpoon' | 'cell' | null; kick: number; auto: boolean; pos: [number, number, number]; aim: [number, number, number]; }
+export const WEAPONS: Record<WeaponId, Def> = {
+  harpoon: { name: 'Harpon pneumatique', dmg: 78, rate: 0.5, mag: 1, reload: 1.9, ammo: 'harpoon', kick: 1, auto: false, pos: [0.15, -0.17, -0.3], aim: [0, -0.131, -0.24] },
+  plasma: { name: 'Fusil à impulsion', dmg: 15, rate: 0.115, mag: 30, reload: 1.7, ammo: 'cell', kick: 0.3, auto: true, pos: [0.14, -0.175, -0.31], aim: [0, -0.166, -0.22] },
+  knife: { name: 'Outil de découpe', dmg: 34, rate: 0.42, mag: 0, reload: 0, ammo: null, kick: 0, auto: true, pos: [0.2, -0.17, -0.36], aim: [0.17, -0.15, -0.34] },
+};
+
+export class Weapons {
+  scene = new THREE.Scene();
+  cam = new THREE.PerspectiveCamera(55, 1, 0.01, 10);
+  current: WeaponId = 'harpoon';
+  owned = new Set<WeaponId>(['harpoon', 'knife']);
+  mag: Record<WeaponId, number> = { harpoon: 1, plasma: 30, knife: 0 };
+  reloading = 0;
+  heat = 0;
+  light = new THREE.DirectionalLight(0xffffff, 2);
+  hemi = new THREE.HemisphereLight(0xffffff, 0x334455, 1);
+  torch = new THREE.PointLight(0xfff0dd, 0, 3, 1.5);
+  private flash = new THREE.PointLight(0x55ccff, 0, 3, 1.5);
+  private rig = new THREE.Group();
+  private guns: Record<WeaponId, { g: THREE.Group; r: THREE.Object3D; l: THREE.Object3D; mag?: THREE.Object3D; lp: THREE.Vector3; lr: THREE.Euler }>;
+  private muzzle: THREE.Mesh;
+  private coil: THREE.MeshStandardMaterial;
+  private cd = 0; private equip = 0; private next: WeaponId | null = null;
+  private kick = 0; private kickV = 0; private swayX = 0; private swayY = 0; private slash = 0; private combo = 1; private struck = true; private low = 0;
+
+  constructor(private g: Game) {
+    this.scene.add(this.light, this.hemi, this.torch, this.flash, this.rig);
+    this.light.position.set(1, 2, 1);
+    this.torch.position.set(0.1, 0.25, 0.1);
+    this.cam.rotation.order = 'YXZ';
+    const mk = (gun: string, grip: [number, number, number], tilt: number, lp: [number, number, number], lr: [number, number, number], mag?: string, mp?: [number, number, number]) => {
+      const g = new THREE.Group();
+      g.add(model(gun));
+      const r = assembly('hand_r', 'hand_r_cuff'); r.position.set(...grip); r.rotation.x = tilt; g.add(r);
+      const l = assembly('hand_l', 'hand_l_cuff'); l.position.set(...lp); l.rotation.set(...lr); g.add(l);
+      let m: THREE.Object3D | undefined;
+      if (mag) { m = model(mag); m.position.set(...mp!); m.userData.p = m.position.clone(); g.add(m); }
+      g.traverse((o) => { o.frustumCulled = false; o.castShadow = o.receiveShadow = false; });
+      this.rig.add(g); g.visible = false;
+      return { g, r, l, mag: m, lp: new THREE.Vector3(...lp), lr: new THREE.Euler(...lr) };
+    };
+    this.guns = {
+      harpoon: mk('harpoon_gun', [0, -0.03, 0.17], -0.21, [0, 0.022, -0.17], [0.95, 0.25, 0.1], 'harpoon_bolt', [0, 0.075, -0.33]),
+      plasma: mk('plasma_gun', [0, -0.03, 0.12], -0.21, [0, 0.03, -0.215], [0.95, 0.25, 0.1], 'plasma_cell', [0, -0.0, -0.075]),
+      knife: mk('knife', [0, 0.005, 0], -1.35, [-0.42, -0.3, 0.02], [0.2, 0.3, 0.2]),
+    };
+    this.coil = ownMaterial(this.guns.plasma.g, 'em_cyan');
+    this.muzzle = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.34), new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { a: { value: 0 }, s: { value: 0 } },
+      vertexShader: 'varying vec2 u; void main(){ u = uv * 2. - 1.; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+      fragmentShader: 'varying vec2 u; uniform float a, s; void main(){ float r = length(u), t = atan(u.y, u.x); float k = pow(max(1. - r, 0.), 3.) * 3. + pow(max(1. - r * (1.3 + .9 * sin(t * 5. + s)), 0.), 2.) * 1.4; gl_FragColor = vec4(vec3(.35, .85, 1.) * k * 3., k * a); }',
+    }));
+    this.rig.add(this.muzzle);
+    this.show('harpoon');
+  }
+  private show(w: WeaponId) { this.current = w; for (const k in this.guns) this.guns[k as WeaponId].g.visible = k === w; this.equip = 1; this.reloading = 0; this.cd = 0.3; }
+  select(w: WeaponId) { if (!this.owned.has(w) || w === this.current || this.next) return; this.next = w; this.reloading = 0; this.g.audio.play('click', 0.7); }
+  cycle(d: number) { const o = (['harpoon', 'plasma', 'knife'] as WeaponId[]).filter((w) => this.owned.has(w)); this.select(o[(o.indexOf(this.current) + d + o.length) % o.length]); }
+  reload() {
+    const d = WEAPONS[this.current];
+    if (!d.ammo || this.reloading > 0 || this.mag[this.current] >= d.mag || this.next) return;
+    if (!this.g.inv.count(d.ammo)) { this.g.audio.play('dry'); this.g.ui.toast(this.current === 'harpoon' ? 'Plus de harpons' : 'Plus de cellules plasma', 'warn'); return; }
+    this.reloading = d.reload; this.g.audio.play('reload1');
+  }
+
+  /** usable : le joueur a les mains libres. */
+  update(dt: number, usable: boolean) {
+    const g = this.g, p = g.player, i = g.input, d = WEAPONS[this.current], cur = this.guns[this.current];
+    this.cd -= dt; this.heat = Math.max(0, this.heat - dt * 0.8);
+    // rangement / sortie
+    if (this.next) { this.equip = Math.min(1, this.equip + dt * 5); if (this.equip >= 1) { this.show(this.next); this.next = null; } } else this.equip = Math.max(0, this.equip - dt * 3.6);
+    this.low += ((usable ? 0 : 1) - this.low) * damp(8, dt);
+    const ready = usable && this.equip < 0.25 && !this.next;
+    p.aim = lerp(p.aim, ready && i.buttons & 4 && this.current !== 'knife' && this.reloading <= 0 ? 1 : 0, damp(11, dt));
+    if (p.aim < 0.01) p.aim = 0;
+    if (usable) {
+      if (i.hit('Digit1')) this.select('harpoon'); if (i.hit('Digit2')) this.select('plasma'); if (i.hit('Digit3')) this.select('knife');
+      if (i.wheel) this.cycle(i.wheel);
+      if (i.hit('KeyR')) this.reload();
+    }
+    if (this.reloading > 0) {
+      const was = this.reloading; this.reloading -= dt;
+      if (was > d.reload * 0.42 && this.reloading <= d.reload * 0.42) g.audio.play('reload2');
+      if (this.reloading <= 0) { g.inv.take({ [d.ammo!]: 1 }); this.mag[this.current] = d.mag; }
+    } else if (ready && this.cd <= 0 && (d.auto ? i.buttons & 1 : i.clicked & 1)) this.fire(d);
+    if (ready && this.current === 'harpoon' && !this.mag.harpoon && this.cd < -0.05 && !this.reloading && g.inv.count('harpoon')) this.reload();
+
+    // --- animation de la vue FPS ---
+    this.kickV += (-this.kick * 190 - this.kickV * 17) * dt; this.kick += this.kickV * dt;
+    this.swayX += (clamp(-i.dx * 0.0011, -0.05, 0.05) - this.swayX) * damp(9, dt); this.swayY += (clamp(i.dy * 0.0011, -0.05, 0.05) - this.swayY) * damp(9, dt);
+    const t = g.time, a = p.aim, k = 1 - a * 0.85, e = this.equip * this.equip * (3 - 2 * this.equip) + this.low * 1.1;
+    const run = p.grounded && Math.hypot(p.vel.x, p.vel.z) > 5.2 && !p.seat ? 1 : 0;
+    const G = cur.g;
+    G.position.set(lerp(d.pos[0], d.aim[0], a), lerp(d.pos[1], d.aim[1], a), lerp(d.pos[2], d.aim[2], a));
+    G.position.x += (Math.sin(p.bobT) * 0.011 + this.swayX * 0.5) * k; G.position.y += (-Math.abs(Math.cos(p.bobT)) * 0.012 + Math.sin(t * 1.6) * 0.0025 + this.swayY * 0.4) * k - e * 0.34 - p.landKick * 0.05;
+    G.position.z += this.kick * 0.085 * d.kick;
+    G.rotation.set(this.kick * 0.22 * d.kick - e * 0.7 + this.swayY * 1.2 * k - run * 0.12, this.swayX * 1.4 * k + run * 0.35 + (p.swimming ? Math.sin(t * 1.1) * 0.02 : 0), this.swayX * 1.1 * k + Math.sin(p.bobT) * 0.012 * k);
+    if (p.swimming) G.position.y += Math.sin(t * 1.15 + 0.6) * 0.007 * k;
+    cur.l.position.copy(cur.lp); cur.l.rotation.copy(cur.lr);
+    if (cur.mag) { cur.mag.position.copy(cur.mag.userData.p); cur.mag.visible = this.current === 'plasma' || this.mag.harpoon > 0; cur.mag.rotation.set(0, 0, 0); }
+    if (this.reloading > 0) this.animReload(1 - this.reloading / d.reload, cur, G);
+    if (this.current === 'knife') this.animKnife(dt, G);
+    // lumières de bouche
+    const m = this.muzzle.material as THREE.ShaderMaterial;
+    m.uniforms.a.value *= Math.exp(-28 * dt); this.flash.intensity *= Math.exp(-22 * dt);
+    this.muzzle.visible = m.uniforms.a.value > 0.02;
+    this.muzzle.position.copy(G.position).add(new THREE.Vector3(0, 0.076, -0.47).applyEuler(G.rotation)); this.flash.position.copy(this.muzzle.position);
+    this.coil.emissiveIntensity = 1.6 + this.heat * 7;
+  }
+  private animReload(q: number, cur: Weapons['guns']['harpoon'], G: THREE.Group) {
+    const tilt = smooth(0, 0.16, q) * smooth(1, 0.84, q);
+    G.rotation.z += tilt * 0.42; G.rotation.x += tilt * 0.2; G.position.y -= tilt * 0.02; G.position.x -= tilt * 0.05;
+    const down = smooth(0.12, 0.34, q) * smooth(0.66, 0.44, q); // la main descend chercher la munition
+    const base = cur.mag!.userData.p as THREE.Vector3;
+    if (this.current === 'harpoon') {
+      const ins = smooth(0.46, 0.62, q), push = smooth(0.62, 0.8, q), hold = smooth(0.4, 0.5, q) * smooth(0.92, 0.82, q);
+      cur.mag!.visible = q > 0.36;
+      cur.mag!.position.set(lerp(-0.12, base.x, ins), lerp(-0.34, base.y, ins), lerp(base.z - 0.26, base.z, push)); cur.mag!.rotation.x = (1 - ins) * 0.6;
+      cur.l.position.y -= down * 0.4; cur.l.position.x -= down * 0.06;
+      cur.l.position.lerp(new THREE.Vector3(0, base.y - 0.02, cur.mag!.position.z - 0.12), hold * ins);
+    } else {
+      const out = smooth(0.14, 0.32, q), inn = smooth(0.48, 0.66, q), c = q < 0.4 ? out : 1 - inn;
+      cur.mag!.position.set(base.x - c * 0.04, base.y - c * 0.36, base.z + c * 0.03); cur.mag!.rotation.z = c * 0.5;
+      const h = smooth(0.06, 0.16, q) * smooth(0.95, 0.78, q);
+      cur.l.position.lerp(new THREE.Vector3(cur.mag!.position.x, cur.mag!.position.y - 0.045, cur.mag!.position.z), h);
+      cur.l.rotation.set(lerp(cur.lr.x, 0, h), 0, lerp(cur.lr.z, 0, h));
+      if (q > 0.62 && q < 0.7) G.position.y += 0.012;
+    }
+  }
+  private animKnife(dt: number, G: THREE.Group) {
+    if (this.slash > 0) this.slash = Math.max(0, this.slash - dt / 0.36);
+    const q = 1 - this.slash;
+    if (!this.struck && q > 0.28) {
+      this.struck = true;
+      const p = this.g.player, r = this.g.combat.melee(p.eye, p.dir, 2.3, WEAPONS.knife.dmg * this.g.power);
+      if (r === 'flesh') { this.g.audio.play('stab'); p.shake = Math.min(1, p.shake + 0.12); } else if (r) { this.g.audio.play('metal', 0.7); p.shake = Math.min(1, p.shake + 0.1); }
+    }
+    G.rotation.y += 0.45; G.rotation.x += 0.1; G.rotation.z += -0.35;
+    if (this.slash > 0) {
+      const w = Math.sin(Math.min(1, q * 1.5) * Math.PI), s = this.combo;
+      G.position.x += -s * lerp(-0.16, 0.34, smooth(0.05, 0.5, q)) * w; G.position.z -= w * 0.16; G.position.y += w * 0.07;
+      G.rotation.y += s * w * 0.9; G.rotation.z += s * w * 0.9; G.rotation.x -= w * 0.3;
+    }
+  }
+  private fire(d: Def) {
+    const g = this.g, p = g.player, i = g.input;
+    if (this.current === 'knife') { this.cd = d.rate; this.slash = 1; this.combo *= -1; this.struck = false; g.audio.play('knife'); return; }
+    if (this.mag[this.current] <= 0) { this.cd = 0.3; if (i.clicked & 1) g.audio.play('dry'); this.reload(); return; }
+    this.mag[this.current]--; this.cd = d.rate;
+    const dir = p.dir, spread = (1 - p.aim * 0.8) * (this.current === 'plasma' ? 0.012 + this.heat * 0.03 : 0.002);
+    dir.x += (Math.random() - 0.5) * spread * 2; dir.y += (Math.random() - 0.5) * spread * 2; dir.z += (Math.random() - 0.5) * spread * 2; dir.normalize();
+    const right = new THREE.Vector3(Math.cos(p.yaw), 0, -Math.sin(p.yaw)), o = p.eye.clone();
+    // départ décalé vers le canon, convergence sur le point visé
+    const h = g.phys.ray(o, dir, 60), aim = o.clone().addScaledVector(dir, h ? Math.max(h.dist, 2) : 60), clear = !h || h.dist > 1.4;
+    const from = clear ? o.clone().addScaledVector(p.dir, 0.55).addScaledVector(right, 0.13 * (1 - p.aim)).add(new THREE.Vector3(0, -0.1 * (1 - p.aim * 0.5), 0)) : o;
+    const wet = g.isWet(o);
+    g.combat.fire(this.current, from, aim.sub(from).normalize(), this.current === 'harpoon' ? (wet ? 40 : 62) : 58, d.dmg * g.power);
+    g.audio.play(this.current); this.kickV += 13 * (this.current === 'harpoon' ? 1 : 0.75);
+    p.recoilP += this.current === 'harpoon' ? 0.05 : 0.0085; p.recoilY += (Math.random() - 0.5) * (this.current === 'harpoon' ? 0.02 : 0.008); p.pitch = Math.min(1.53, p.pitch + (this.current === 'plasma' ? 0.0022 : 0.004));
+    p.shake = Math.min(1, p.shake + (this.current === 'harpoon' ? 0.32 : 0.08));
+    if (this.current === 'plasma') { this.heat = Math.min(1, this.heat + 0.075); const m = this.muzzle.material as THREE.ShaderMaterial; m.uniforms.a.value = 1; m.uniforms.s.value = Math.random() * 9; this.flash.intensity = 1.2; g.muzzleLight(from, 0x55ccff); }
+    else if (wet) g.fx.bubbles(from, 16, 0.25); else g.fx.smoke(from.clone().addScaledVector(p.dir, 0.4), 3, 0.12, [0.7, 0.75, 0.78]);
+    g.alertNearby(p.pos, this.current === 'harpoon' ? 9 : 15);
+  }
+}

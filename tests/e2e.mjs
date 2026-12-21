@@ -1,0 +1,119 @@
+// Parcours de jeu automatisé dans Chromium : node tests/e2e.mjs [scénario...]
+// Pilote les vraies entrées (touches, souris) et avance la simulation à pas fixe, sans rendu.
+import { createRequire } from 'node:module';
+import { createServer } from 'vite';
+const require = createRequire(import.meta.url);
+let chromium;
+try { ({ chromium } = require('playwright')); } catch { ({ chromium } = createRequire('/opt/node22/lib/node_modules/')('playwright')); }
+
+const helpers = () => {
+  const g = window.game, I = g.input, V = g.player.pos.constructor;
+  Object.assign(window, {
+    g, V, start() { g.paused = false; g.menuCam = false; I.enabled = I.fallback = true; g.ui.menu(null); g.fade = g.fadeTo = 0; g.sky.setStorm(0); },
+    step(s, f) { const n = Math.round(s * 30); for (let i = 0; i < n; i++) { if (f && f(i) === true) return true; g.update(1 / 30); } return false; },
+    keys(...k) { I.keys = new Set(k); }, tap(k) { I.pressed.add(k); g.update(1 / 30); }, click() { I.clicked |= 1; I.buttons |= 1; g.update(1 / 30); I.buttons = 0; },
+    aim(p) { const e = g.player.eye, d = p.clone().sub(e); g.player.yaw = Math.atan2(-d.x, -d.z); g.player.pitch = Math.atan2(d.y, Math.hypot(d.x, d.z)); return d.length(); },
+    ok(c, m) { if (!c) throw new Error('ÉCHEC : ' + m); },
+    // robot : traverse le donjon par les portes jusqu'à la cible, combat ce qu'il voit
+    bot(goal, max = 90, near = 2.2) {
+      const p = g.player, d = g.dungeon; let last = 1e9, stuck = 0;
+      const done = step(max, () => {
+        const wet = d.style.flooded, room = d.roomAt(p.pos), foe = g.enemies.filter((e) => e.alive && g.phys.clear(p.eye, e.pos)).sort((a, b) => a.pos.distanceTo(p.eye) - b.pos.distanceTo(p.eye))[0];
+        const w = g.weapons; I.buttons = 0; keys();
+        if (foe && foe.pos.distanceTo(p.eye) < 14) { aim(foe.pos); if (w.reloading <= 0 && w.equip < 0.2) { I.buttons = 1; I.clicked = 1; } if (w.current === 'plasma' && !w.mag.plasma && !g.inv.count('cell')) w.select('harpoon'); I.keys = new Set(foe.pos.distanceTo(p.eye) < 4 ? ['KeyS', 'KeyA'] : ['KeyD']); if (p.hp < 45) I.pressed.add('KeyH'); return; }
+        const wp = d.waypoint(p.pos, goal) ?? goal, t = wp.equals(p.pos) ? null : wp;
+        // porte fermée ?
+        const door = d.doors.filter((o) => o.open < 0.8).sort((a, b) => a.pos.distanceTo(p.eye) - b.pos.distanceTo(p.eye))[0];
+        if (!t || (door && door.pos.distanceTo(p.eye) < 3.2 && !door.want && (!door.locked || d.state.key))) { const q = door.pos; aim(new V(q.x, 1.5, q.z)); if (door.pos.distanceTo(p.eye) < 3) { if (!door.want) I.pressed.add('KeyE'); } else keys('KeyW'); return; }
+        const tt = new V(t.x, wet ? t.y + 0.6 : p.eye.y, t.z); aim(tt);
+        const h = Math.hypot(goal.x - p.pos.x, goal.z - p.pos.z); if (h < near && room === d.roomAt(goal)) return true;
+        const k = ['KeyW']; const sp = Math.hypot(p.vel.x, p.vel.z); stuck = sp < 0.6 ? stuck + 1 : Math.max(0, stuck - 2); if (stuck > 12) { k.push((stuck >> 5) % 2 ? 'KeyA' : 'KeyD'); if (!wet) k.push('Space'); if (stuck > 90) k.shift(), stuck > 130 && (stuck = 0); }
+        keys(...k); last = h;
+      });
+      keys(); I.buttons = 0; return done;
+    },
+  });
+};
+
+const scenarios = {
+  async mouvement(p) { return p.evaluate(() => {
+    start(); const P = g.player; P.yaw = -2.2; step(1); ok(P.grounded === g.base.set, 'posé sur la plateforme'); ok(Math.abs(P.pos.y - 1.15) < 0.08, 'hauteur du pont ' + P.pos.y);
+    P.teleport(new V(6.5, 1.2, 4.5)); step(0.3); P.yaw = Math.PI; keys('KeyW'); step(1.2); step(2.5); ok(P.swimming, 'à l’eau : ' + P.pos.toArray());
+    keys(); step(2); ok(!P.headUnder, 'flotte tête hors de l’eau'); keys('KeyC'); step(3); ok(P.headUnder && P.pos.y < -5 && P.o2 < P.maxO2, 'plonge'); keys('Space'); step(6); ok(!P.headUnder, 'remonte');
+    P.yaw = 0; keys('KeyW'); const up = step(9, () => P.grounded === g.base.set && P.pos.y > 1); ok(up, 'se hisse sur la base ' + P.pos.toArray()); keys(); step(0.5); ok(P.grounded === g.base.set, 'stable');
+    return P.pos.toArray().map((x) => +x.toFixed(2));
+  }); },
+  async bateau(p) { return p.evaluate(() => {
+    start(); const P = g.player, b = g.boat; b.set.toWorld(new V(0.9, 0.6, 1.2), P.pos); P.teleport(P.pos.clone()); step(1); ok(P.grounded === b.set, 'debout sur le pont du bateau');
+    const l0 = b.set.toLocal(P.pos, new V()); b.speed = 5; step(2); const l1 = b.set.toLocal(P.pos, new V()); ok(l0.distanceTo(l1) < 0.4, 'entraîné par le bateau ' + l0.distanceTo(l1));
+    // marche jusqu'à la cabine et prend la barre
+    P.teleport(b.set.toWorld(new V(0, 0.5, 1.3), new V())); step(0.3); aim(b.set.toWorld(new V(0, 1.5, -1.3), new V())); keys('KeyW'); step(0.6); keys(); aim(b.set.toWorld(new V(0, 1.5, -1.3), new V())); tap('KeyE'); ok(P.seat === 'helm', 'prend la barre');
+    const s = b.pos.clone(); keys('KeyW'); step(8); const d = b.pos.distanceTo(s); ok(d > 35, 'avance ' + d); const y = b.yaw; keys('KeyW', 'KeyA'); step(3); ok(Math.abs(b.yaw - y) > 0.8, 'vire'); ok(Math.abs(b.roll) < 0.5 && Math.abs(b.pitch) < 0.5, 'stable'); keys(); tap('KeyV'); ok(g.flags.has('sonar'), 'sonar'); tap('KeyE'); ok(!P.seat, 'quitte');
+    g.sky.setStorm(1); step(12); ok(Math.abs(b.roll) < 0.6 && Math.abs(b.pos.y) < 2.5, 'tient la tempête ' + b.roll);
+    // collision avec la base
+    b.set.pos.set(0, 0, 25); b.set.yaw = 0; b.speed = 8; P.seat = 'helm'; keys('KeyW'); step(8); ok(b.pos.z > 10.5, 'ne traverse pas la base ' + b.pos.z); return { d, z: b.pos.z };
+  }); },
+  async peche(p) { return p.evaluate(() => {
+    start(); const P = g.player, b = g.boat, w = b.winch; P.seat = 'winch'; step(0.2); let got = 0;
+    for (let k = 0; k < 6 && got < 3; k++) { click(); ok(w.state === 'lowering', 'descend'); step(2); click(); step(90, () => { if (w.state === 'idle') return true; I().buttons = w.state === 'reeling' ? (w.tension < 0.7 ? 1 : w.tension > 0.9 ? 4 : 0) : 0; if (w.state === 'bite') I().clicked = 1; }); I().buttons = 0; got = g.stats.caught; }
+    function I() { return g.input; } ok(got >= 3, 'prises ' + got); return g.inv.items;
+  }); },
+  async base(p) { return p.evaluate(() => {
+    start(); const P = g.player, B = g.base; g.inv.add('scrap', 30); g.inv.add('gear', 6); g.inv.add('plastic', 10); g.inv.add('ingot', 6); g.inv.add('circuit', 3);
+    P.teleport(new V(4, 1.2, 4)); step(0.3); tap('KeyB'); ok(B.building, 'mode construction'); tap('Digit3'); aim(new V(4, 1.2, 0)); const n = B.factory.grid.size; click(); ok(B.factory.grid.size === n + 1 && B.factory.at(2, 0).type === 'smelter', 'pose une fonderie');
+    tap('Digit7'); aim(new V(2, 1.2, 6)); // occupé par le collecteur
+    const c = g.inv.count('ingot'); click(); ok(g.inv.count('ingot') === c, 'case occupée refusée'); aim(new V(7.9, 1.2, 4)); click(); ok(B.factory.at(4, 2)?.type === 'turret', 'tourelle'); tap('KeyB');
+    const m = B.factory.at(2, 0); aim(new V(4, 2.2, 0)); tap('KeyE'); ok(m.buf.scrap === 4 || m.item, 'fonderie chargée ' + JSON.stringify(m.buf)); step(12); ok(m.out.length >= 2, 'lingots produits ' + m.out); const i0 = g.inv.count('ingot'); aim(new V(4, 2.2, 0)); tap('KeyE'); ok(g.inv.count('ingot') > i0 || g.inv.count('polymer') > 0, 'récupérés');
+    step(30); ok(Object.keys(B.factory.at(1, 0).buf).length, 'la chaîne de départ remplit le stockage');
+    // raid nocturne : la tourelle se défend
+    g.stats.built = 5; g.sky.hour = 21.5; P.invul = true; step(1); const e = g.enemies.length; ok(e >= 3, 'raid ' + e); step(45); ok(g.stats.kills >= 1, 'tourelle : ' + g.stats.kills + ' drones abattus'); return { raid: e, kills: g.stats.kills, machines: B.factory.grid.size };
+  }); },
+  async armes(p) { return p.evaluate(() => {
+    start(); const P = g.player, W = g.weapons; P.teleport(new V(4, 1.2, 5)); P.invul = true; step(0.8);
+    const foe = (k, z) => { const e = g.spawn(k, new V(4, 2.4, z), null); e.update = () => {}; e.state = 'attack'; return e; };
+    let e = foe('drone', -8); aim(e.pos); g.input.buttons = 4; step(0.4); aim(e.pos); g.input.clicked = 1; g.update(1 / 30); step(0.6); ok(!e.alive, 'harpon : drone tué en un tir, pv ' + e.hp); ok(W.mag.harpoon === 0 || W.reloading > 0, 'chargeur vide'); step(3); ok(W.mag.harpoon === 1, 'rechargé'); g.input.buttons = 0;
+    W.owned.add('plasma'); g.inv.add('cell', 2); tap('Digit2'); step(1); ok(W.current === 'plasma', 'change d’arme'); e = foe('drone', -6); aim(e.pos); g.input.buttons = 1; const k = step(3, () => { aim(e.pos); return !e.alive; }); g.input.buttons = 0; ok(k, 'plasma tue ' + e.hp); const m = W.mag.plasma; tap('KeyR'); step(2.2); ok(m < 30 && W.mag.plasma === 30, 'recharge plasma');
+    tap('Digit3'); step(1); e = foe('crawler', 3.4); aim(e.pos); g.input.buttons = 1; ok(step(4, () => { aim(e.pos); return !e.alive; }), 'couteau tue'); g.input.buttons = 0; return g.stats;
+  }); },
+};
+for (const [id, i] of [['wreck', 0], ['bunker', 1], ['temple', 2]]) scenarios['donjon_' + id] = (p) => p.evaluate(({ id }) => {
+  start(); const P = g.player; g.inv.add('harpoon', 60); g.inv.add('medkit', 12); g.upgrades.suit = 1; g.upgrades.o2 = 3; if (id !== 'wreck') { g.weapons.owned.add('plasma'); g.inv.add('cell', 14); g.weapons.select('plasma'); }
+  // entrée par le sas extérieur, avec la vraie interaction
+  const it = g.interactables.find((q) => q.label?.()?.startsWith('Entrer') && Math.hypot(q.pos.x - ({ wreck: -95, bunker: 170, temple: 25 })[id], q.pos.z - ({ wreck: -70, bunker: 45, temple: -225 })[id]) < 25);
+  P.hp = P.maxHp; const site = { wreck: 0, bunker: 1, temple: 2 }[id]; const c = g.phys.sets.find((s) => Math.hypot(s.pos.x - it.pos.x, s.pos.z - it.pos.z) < 25 && s.radius === 45);
+  let out = null; it.use.toString(); g.enterDungeon = new Proxy(g.enterDungeon, { apply(t, th, a) { out = a[1]; return Reflect.apply(t, th, a); } });
+  const dir = it.pos.clone().sub(c.pos).setY(0).normalize().multiplyScalar(id === 'wreck' ? -1 : 1); P.teleport(it.pos.clone().addScaledVector(id === 'wreck' ? new V(Math.sin(0.5 + Math.PI), 0, Math.cos(0.5 + Math.PI)) : dir, 2.6).add(new V(0, -1.6, 0))); step(0.1, () => { aim(it.pos); }); aim(it.pos); tap('KeyE'); step(1.5); ok(g.dungeon?.site.id === id, 'entre dans le donjon'); void site;
+  const d = g.dungeon, plan = d.plan, R = (i) => new V(plan.rooms[i].cells[0][0] * 12, 1, plan.rooms[i].cells[0][1] * 12); const log = {}, hp0 = P.hp; P.damage = new Proxy(P.damage, { apply(t, th, a) { log.degats = (log.degats ?? 0) + a[0]; const r = Reflect.apply(t, th, a); if (P.hp < 40 && P.alive) { P.hp = P.maxHp; log.soins = (log.soins ?? 0) + 1; } return r; } });
+  const chest = (i, n) => { ok(bot(R(i), 150), `atteint ${n} (salle ${i}) depuis ${d.roomAt(P.pos)} pos ${P.pos.toArray().map((x) => x.toFixed(1))}`); const q = d.inter.filter((x) => x.label()?.includes('coffre')).sort((a, b) => a.pos.distanceTo(P.pos) - b.pos.distanceTo(P.pos))[0]; ok(bot(q.pos, 25, 2), 'approche coffre ' + n); aim(q.pos); tap('KeyE'); };
+  chest(plan.key, 'clé'); ok(d.state.key, 'carte obtenue'); chest(plan.special, 'coffre spécial'); if (id === 'wreck') ok(g.weapons.owned.has('plasma'), 'plasma obtenu');
+  const bc = plan.rooms[plan.boss].cells; const door = plan.rooms[plan.boss].doors[0]; g.inv.add('cell', 14); g.weapons.select('plasma');
+  bot(new V(door.cx * 12, 1, door.cz * 12), 150, 2.5); const boss = d.bossEnemy; let t0 = g.time; if (boss.alive) bot(d.corePos, 150, 2.6); ok(!boss.alive, `boss vaincu, pv ${boss.hp} engagé ${d.bossFought} salle ${d.roomAt(P.pos)}/${plan.boss}`); log.boss_s = +(g.time - t0).toFixed(1); void bc;
+  ok(bot(d.corePos, 40, 2.9), 'atteint le réacteur'); aim(d.corePos); tap('KeyE'); ok(d.state.cleared, 'réacteur sécurisé'); step(1); aim(d.corePos); tap('KeyE'); step(1.5); ok(!g.dungeon && g.mode === 'ocean', 'ressort'); ok(P.alive, 'vivant'); ok(g.sites[id].cleared, 'état conservé'); log.kills = g.stats.kills; void hp0; return log;
+}, { id });
+scenarios.sauvegarde = async (p) => {
+  await p.evaluate(() => { start(); step(0.5); g.inv.add('relic', 3); g.weapons.owned.add('plasma'); g.base.add('turret', 3, 2, 1); g.base.addTile(5, 0); g.sites.wreck.cleared = true; g.boat.set.pos.set(30, 0, 30); g.save(); });
+  await p.reload(); await p.waitForFunction('window.game', null, { timeout: 60000 }); await p.evaluate(helpers);
+  return p.evaluate(() => { ok(g.inv.count('relic') === 3, 'inventaire'); ok(g.weapons.owned.has('plasma'), 'armes'); ok(g.base.factory.at(3, 2)?.type === 'turret', 'machines'); ok(g.base.tiles.has('5,0'), 'dalles'); ok(g.sites.wreck.cleared && Math.abs(g.boat.pos.x - 30) < 1, 'monde'); start(); g.player.damage(999); ok(!g.player.alive, 'mort'); g.respawn(); step(0.5); ok(g.player.alive && g.player.hp > 90, 'réapparition'); return 'ok'; });
+};
+scenarios.rendu = async (p) => { await p.evaluate(() => { start(); step(0.5); g.render(0.016); g.player.teleport(new V(16, -8, 14)); step(0.3); g.render(0.016); }); return 'ok'; };
+
+const want = process.argv.slice(2), names = want.length ? want : Object.keys(scenarios);
+const srv = await createServer({ server: { port: 0 }, logLevel: 'error' }); await srv.listen();
+const url = `http://localhost:${srv.httpServer.address().port}/?test`;
+const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+let fail = 0; const queue = [...names];
+await Promise.all([0, 1, 2].map(async () => {
+  for (let n; (n = queue.shift());) {
+    const ctx = await browser.newContext({ viewport: { width: 640, height: 360 } }), p = await ctx.newPage(), errs = [];
+    p.on('pageerror', (e) => errs.push(e.message)); p.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
+    const t = Date.now();
+    try {
+      await p.goto(url); await p.waitForFunction('window.game', null, { timeout: 60000 }); await p.evaluate(helpers);
+      const r = await scenarios[n](p); if (errs.length) throw new Error('erreurs console : ' + errs.slice(0, 3).join(' | '));
+      console.log(`✓ ${n} (${((Date.now() - t) / 1000).toFixed(1)} s)`, JSON.stringify(r));
+    } catch (e) { fail++; console.log(`✗ ${n}`, e.message.split('\n').slice(0, 4).join('\n   ')); }
+    await ctx.close();
+  }
+}));
+await browser.close(); await srv.close();
+process.exit(fail ? 1 : 0);
