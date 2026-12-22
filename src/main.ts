@@ -1,5 +1,6 @@
 import { loadAssets } from './core/Assets';
 import { Game } from './Game';
+import { syncDisk } from './core/saves';
 
 const ui = document.getElementById('ui')!, canvas = document.getElementById('view') as HTMLCanvasElement;
 const boot = document.createElement('div');
@@ -9,11 +10,10 @@ document.body.append(boot);
 const bar = boot.querySelector('b')!;
 
 async function start() {
-  await loadAssets((p) => (bar.style.width = p * 100 + '%'));
-  const g = new Game(canvas, ui);
+  await Promise.all([loadAssets((p) => (bar.style.width = p * 100 + '%')), Promise.race([syncDisk(), new Promise((r) => setTimeout(r, 9000))])]);
+  const q = new URLSearchParams(location.search), g = new Game(canvas, ui);
   g.registerBoth();
-  boot.remove(); g.ui.loaded();
-  const q = new URLSearchParams(location.search);
+  boot.remove(); g.ui.loaded(); if (!q.has('test') || q.has('film')) g.ui.opening();
   (window as unknown as { game: Game }).game = g;
   if (q.has('test')) { g.autoRes = false; return; } // piloté par tests/e2e.mjs
   let last = performance.now();

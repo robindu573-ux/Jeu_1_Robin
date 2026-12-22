@@ -1,3 +1,4 @@
+import { exportCode, importCode, onDisk, toGitHub } from '../core/saves';
 import type { Game } from '../Game';
 import { BUILD, BUILD_CATS } from '../base/Base';
 import { BEACON, STORE, type MachineType } from '../base/factory';
@@ -45,7 +46,7 @@ export class Hud {
     <div class="panel" data-e="inv"></div>
     <video class="film" data-e="film" muted playsinline loop preload="none" aria-hidden="true"></video>
     <div class="panel menu" data-e="menu"></div>
-    <button class="unfilm" data-e="unfilm">Retour au menu</button>
+    <button class="skip" data-e="skip"><span>Appuyez sur une touche pour passer</span></button>
     <div class="load" data-e="load"><span>Mise à l’eau…</span><i><b data-e="lbar"></b></i></div>`;
     root.querySelectorAll<HTMLElement>('[data-e]').forEach((x) => (this.e[x.dataset.e!] = x));
     root.style.setProperty('--icons', iconSheet()); this.bindInv();
@@ -184,19 +185,47 @@ export class Hud {
   }
   private stateKey() { const g = this.g; const f = g.base.factory; return JSON.stringify([g.inv.items, g.stats, g.tier, this.tab === 'power' ? [Math.round(f.supply), Math.round(f.stored / 5), [...f.off], Math.round((g.base.beacon?.t ?? 0) / 100)] : 0, this.tab === 'jobs' ? Math.round(f.stored / 20) : 0]); }
 
-  /** Cinématique du menu : tourne derrière l'écran titre ; full = seule à l'écran. */
-  private film(on: boolean, full = false) {
-    const v = this.e.film as HTMLVideoElement, calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    this.e.menu.classList.toggle('away', on && full); this.e.unfilm.classList.toggle('on', on && full);
-    if (!on || (calm && !full)) { v.classList.remove('on'); v.pause(); return; }
+  /** La vidéo tourne derrière l'écran titre ; à l'ouverture du jeu, elle passe d'abord seule, en plein écran. */
+  private film(on: boolean) {
+    const v = this.e.film as HTMLVideoElement;
+    if (!on || matchMedia('(prefers-reduced-motion: reduce)').matches) { v.classList.remove('on'); v.pause(); return; }
     if (!v.src) { // vidéo illisible : la vue du jeu en direct reste derrière le menu
       v.src = './assets/intro.webm'; v.onplaying = () => { if (this.e.menu.classList.contains('on')) v.classList.add('on'); };
-      v.onerror = () => { v.classList.remove('on'); this.e.menu.classList.remove('away'); this.e.unfilm.classList.remove('on'); this.e.menu.querySelector('[data-film]')?.remove(); };
-      this.e.unfilm.onclick = () => this.film(true);
-      addEventListener('keydown', (e) => { if (this.e.unfilm.classList.contains('on') && ['Escape', 'Enter', 'Space'].includes(e.code)) { e.preventDefault(); this.film(true); } });
+      v.onerror = () => { v.classList.remove('on'); this.endOpening(); }; v.onended = () => { this.endOpening(); v.loop = true; void v.play().catch(() => {}); };
     }
-    if (full) v.currentTime = 0;
-    v.play().catch(() => {});
+    v.play().catch(() => this.endOpening());
+  }
+  opening() {
+    let seen = false; try { seen = !!sessionStorage.getItem('deepdrift.vu'); sessionStorage.removeItem('deepdrift.vu'); } catch { /* sans importance */ }
+    const v = this.e.film as HTMLVideoElement; if (seen || !v.src || v.error) return;
+    v.loop = false; v.currentTime = 0; this.e.menu.classList.add('away'); this.e.skip.classList.add('on');
+    this.e.skip.onclick = () => this.endOpening(); addEventListener('keydown', this.skipKey);
+    setTimeout(() => { if (v.currentTime < 0.05) this.endOpening(); }, 6000); // connexion trop lente : on n'attend pas
+  }
+  private skipKey = (e: KeyboardEvent) => { if (!e.ctrlKey && !e.altKey && !e.metaKey && !/^F\d/.test(e.key)) { e.preventDefault(); this.endOpening(); } };
+  private endOpening() {
+    if (!this.e.skip.classList.contains('on')) return;
+    this.e.skip.classList.remove('on'); this.e.menu.classList.remove('away'); (this.e.film as HTMLVideoElement).loop = true; removeEventListener('keydown', this.skipKey);
+    this.e.menu.querySelector<HTMLElement>('[data-go]')?.focus({ preventScroll: true });
+  }
+  /** Passer la partie d'une version du jeu à l'autre (page Claude, ordinateur). */
+  private transfer() {
+    const box = this.e.menu.querySelector<HTMLElement>('.move')!, g = this.g; box.classList.toggle('on'); if (!box.classList.contains('on')) return;
+    box.innerHTML = `<p>${g.hasSave ? '<b>1.</b> Ici, copiez votre partie. <b>2.</b> Dans l’autre version du jeu, ouvrez ce même panneau et collez-la.' : 'Copiez votre partie depuis l’autre version du jeu, puis collez-la ici.'}</p>${g.hasSave ? '<button data-copy>Copier ma partie</button>' : ''}<label for="code">Partie à charger</label><textarea id="code" rows="3" spellcheck="false" autocomplete="off" placeholder="Collez ici le code, ou le contenu de deepdrift.json"></textarea><button data-paste>Charger cette partie</button><p class="note" role="status"></p>`;
+    const ta = box.querySelector('textarea')!, say = (t: string) => (box.querySelector('.note')!.textContent = t), paste = box.querySelector<HTMLButtonElement>('[data-paste]')!, cp = box.querySelector<HTMLElement>('[data-copy]');
+    if (cp) { const code = exportCode(); cp.onclick = async () => { const t = await code; try { await navigator.clipboard.writeText(t); say('Partie copiée.'); } catch { ta.value = t; ta.focus(); ta.select(); say('Copie automatique refusée : faites Ctrl + C, le code est sélectionné.'); } }; }
+    ta.oninput = () => { delete paste.dataset.sure; paste.textContent = 'Charger cette partie'; };
+    paste.onclick = async () => {
+      if (!ta.value.trim()) { say('Collez d’abord le code dans le cadre.'); return; }
+      if (g.hasSave && !paste.dataset.sure) { paste.dataset.sure = '1'; paste.textContent = 'Remplacer la partie d’ici ?'; return; }
+      try { await importCode(ta.value); g.reload(Promise.resolve()); } catch { say('Ce code n’est pas une partie valide. Recopiez-le en entier.'); }
+    };
+  }
+  /** Copie de la partie sur GitHub, version ordinateur seulement. */
+  private github(say: (t: string) => void) {
+    if (!onDisk) return;
+    say('Partie sauvegardée dans le dossier « sauvegarde ». Envoi sur GitHub…');
+    setTimeout(() => toGitHub().then(() => say('Partie sauvegardée dans le dossier « sauvegarde » et sur GitHub.'), (e) => { console.warn('GitHub', e.message); say('Partie sauvegardée dans le dossier « sauvegarde ». GitHub n’a pas répondu : nouvel essai à la prochaine sauvegarde.'); }), 300);
   }
   /** Vrai quand la vidéo cache entièrement la 3D : inutile de la calculer. */
   get filming() { const v = this.e.film as HTMLVideoElement; return v.classList.contains('on') && !v.paused && v.currentTime > 1.2; }
@@ -210,16 +239,16 @@ export class Hud {
       end: ['La mer<br>se calme', `Le Nexus s’est tu. ${g.stats.kills} créatures abattues, ${g.stats.caught} prises remontées, ${g.stats.built} constructions, ${g.stats.contracts} contrats. Mais l’orage gronde : récoltez la foudre et débloquez le palier 8, une centrale s’est réveillée à l’est.`],
       light: ['L’océan<br>rallumé', `Le phare Hadal perce la nuit. ${g.stats.kills} créatures abattues, ${g.stats.built} constructions, ${g.relays.done.size} relais en ligne. Les ruines se corrompent toujours : replongez, elles seront plus dures et mieux garnies.`],
     }[kind];
-    m.innerHTML = `<div><h1>${T[0]}</h1><p class="sub">${T[1]}${matchMedia('(pointer: coarse)').matches ? '<br><br>Ce jeu se joue au clavier et à la souris, sur ordinateur.' : ''}</p><div class="b"><button class="main" data-go>${{ start: g.hasSave ? 'Continuer' : 'Prendre la mer', pause: 'Reprendre', dead: 'Se réveiller à la base', end: 'Continuer', light: 'Continuer' }[kind]}</button>${kind === 'start' ? (g.hasSave ? '<button data-new>Nouvelle partie</button>' : '') + '<button data-film>Voir la cinématique</button>' : '<button data-quit>Sauvegarder et retourner au menu</button>'}${kind === 'pause' ? '<button data-save>Sauvegarder</button>' : ''}</div><p class="note" data-note role="status">${note}</p>
+    m.innerHTML = `<div><h1>${T[0]}</h1><p class="sub">${T[1]}${matchMedia('(pointer: coarse)').matches ? '<br><br>Ce jeu se joue au clavier et à la souris, sur ordinateur.' : ''}</p><div class="b"><button class="main" data-go>${{ start: g.hasSave ? 'Continuer' : 'Prendre la mer', pause: 'Reprendre', dead: 'Se réveiller à la base', end: 'Continuer', light: 'Continuer' }[kind]}</button>${kind === 'start' ? (g.hasSave ? '<button data-new>Nouvelle partie</button>' : '') + '<button data-move>Transférer ma partie</button>' : '<button data-quit>Sauvegarder et retourner au menu</button>'}${kind === 'pause' ? '<button data-save>Sauvegarder</button>' : ''}</div><p class="note" data-note role="status">${note}</p><div class="move"></div>
       <div class="opts"><label for="q">Qualité</label><select id="q">${['Basse', 'Moyenne', 'Haute'].map((n, i) => `<option value="${i}" ${g.quality === i ? 'selected' : ''}>${n}</option>`).join('')}</select>
       <label for="v">Volume</label><input id="v" type="range" min="0" max="1" step=".05" value="${g.volume}"><label for="s">Sensibilité</label><input id="s" type="range" min=".0006" max=".005" step=".0001" value="${g.player?.sens ?? 0.0021}"></div>
       <div class="keys">${([['ZQSD / WASD', 'se déplacer, piloter'], ['Souris', 'viser · clic : tirer · clic droit : épauler'], ['Espace / C', 'sauter, monter / descendre'], ['Maj', 'courir, nager vite, moteur à fond'], ['E', 'interagir'], ['R', 'recharger'], ['1 à 6 / molette', 'changer d’arme'], ['F', 'lampe torche'], ['B', 'construire · T : catégorie'], ['Tab', 'soute, fabrication, recherche, énergie, contrats'], ['G', 'changer la recette d’un assembleur'], ['V', 'sonar'], ['H', 'se soigner']]).map(([k, d]) => `<div><kbd>${k}</kbd><span>${d}</span></div>`).join('')}</div></div>`;
     m.querySelector<HTMLElement>('[data-go]')!.onclick = () => g.resume();
     const FAIL = 'Ce navigateur refuse d’enregistrer : la partie sera perdue si vous fermez la page.', say = m.querySelector<HTMLElement>('[data-note]')!;
     const sv = m.querySelector<HTMLElement>('[data-save]'), qt = m.querySelector<HTMLElement>('[data-quit]');
-    if (sv) sv.onclick = () => { const ok = g.save(); say.textContent = ok ? `Partie sauvegardée${g.dungeon ? ' : vous reprendrez devant le sas' : ''}.` : FAIL; };
-    if (qt) qt.onclick = () => { const ok = g.toMenu(); this.e.menu.querySelector('[data-note]')!.textContent = ok ? 'Partie sauvegardée.' : FAIL; };
-    const fm = m.querySelector<HTMLElement>('[data-film]'); if (fm) fm.onclick = () => this.film(true, true);
+    if (sv) sv.onclick = () => { const ok = g.save(); say.textContent = ok ? `Partie sauvegardée${g.dungeon ? ' : vous reprendrez devant le sas' : ''}.` : FAIL; if (ok) this.github((t) => (say.textContent = t)); };
+    if (qt) qt.onclick = () => { const ok = g.toMenu(); this.e.menu.querySelector('[data-note]')!.textContent = ok ? 'Partie sauvegardée.' : FAIL; if (ok) this.github((t) => { const n = this.e.menu.querySelector('[data-note]'); if (n) n.textContent = t; }); };
+    const mv = m.querySelector<HTMLElement>('[data-move]'); if (mv) mv.onclick = () => this.transfer();
     const n = m.querySelector<HTMLElement>('[data-new]');
     if (n) n.onclick = () => { if (n.dataset.sure) g.newGame(); else { n.dataset.sure = '1'; n.textContent = 'Effacer la sauvegarde ?'; } };
     m.querySelector<HTMLSelectElement>('#q')!.onchange = (e) => g.setQuality(+(e.target as HTMLSelectElement).value);

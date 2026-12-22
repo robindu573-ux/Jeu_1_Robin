@@ -2,6 +2,9 @@
 // Pilote les vraies entrées (touches, souris) et avance la simulation à pas fixe, sans rendu.
 import { createRequire } from 'node:module';
 import { createServer } from 'vite';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+const saves = (process.env.DEEPDRIFT_SAVES = mkdtempSync(tmpdir() + '/deepdrift-')); // jamais la vraie sauvegarde du joueur
 const require = createRequire(import.meta.url);
 let chromium;
 try { ({ chromium } = require('playwright')); } catch { ({ chromium } = createRequire('/opt/node22/lib/node_modules/')('playwright')); }
@@ -162,13 +165,32 @@ scenarios.energie = async (p) => p.evaluate(() => {
   g.save(); return { kw: +F.supply.toFixed(1), kj: Math.round(F.stored) };
 });
 scenarios.cinematique = async (p) => {
-  const on = (q) => p.waitForFunction(q, null, { timeout: 20000 });
-  await on(() => { const v = document.querySelector('.film'); return v.classList.contains('on') && v.currentTime > 0.3; });
-  await p.click('[data-film]', { timeout: 15000 }); await on(() => document.querySelector('.menu').classList.contains('away'));
-  await p.waitForTimeout(600); await p.keyboard.press('Escape'); await on(() => !document.querySelector('.menu').classList.contains('away'));
-  await p.click('[data-film]', { timeout: 15000 }); await p.click('.unfilm', { timeout: 15000 });
+  const on = (q) => p.waitForFunction(q, null, { timeout: 25000 }), film = p.url().replace('?test', '?test&film');
+  await p.goto(film); await on(() => { const v = document.querySelector('.film'); return v.classList.contains('on') && v.currentTime > 0.3 && document.querySelector('.menu').classList.contains('away') && document.querySelector('.skip').classList.contains('on'); });
+  await p.keyboard.press('Space'); await on(() => !document.querySelector('.menu').classList.contains('away') && window.game.paused); // une touche passe, sans lancer la partie
+  await p.goto(film); await on(() => document.querySelector('.film').currentTime > 0.2); await p.click('.skip'); await on(() => !document.querySelector('.menu').classList.contains('away'));
+  await p.goto(film); await on(() => document.querySelector('.film').currentTime > 0.2); await p.evaluate(() => { const v = document.querySelector('.film'); v.currentTime = v.duration - 0.3; }); // la fin mène au menu, et la vidéo tourne derrière
+  await on(() => { const v = document.querySelector('.film'); return !document.querySelector('.menu').classList.contains('away') && v.loop && !v.paused; });
   await p.click('[data-go]', { timeout: 15000 }); await on(() => { const v = document.querySelector('.film'); return v.paused && !v.classList.contains('on') && !window.game.paused; });
-  return p.evaluate(() => { g.toMenu(); return +document.querySelector('.film').duration.toFixed(1); });
+  return p.evaluate(() => +document.querySelector('.film').duration.toFixed(1));
+};
+scenarios.transfert = async (p) => {
+  const ready = async () => { await p.waitForFunction('window.game', null, { timeout: 60000 }); await p.evaluate(helpers); }, st = (f, a) => p.evaluate(f, a);
+  await st(() => { start(); step(0.3); g.inv.items.relic = 7; g.tier = 5; g.toMenu(); });
+  const code = await st(async () => (await import('/src/core/saves.ts')).exportCode()); if (!code.startsWith('DEEPDRIFT1.')) throw new Error('code ' + code.slice(0, 40));
+  await st(() => { g.inv.items.relic = 1; g.tier = 2; g.toMenu(); });
+  await p.click('[data-move]'); await p.fill('#code', 'DEEPDRIFT1.abcd'); await p.click('[data-paste]'); await p.click('[data-paste]'); await p.waitForFunction(() => document.querySelector('.move .note').textContent.includes('pas une partie valide'));
+  await p.fill('#code', code.replace(/(.{60})/g, '$1\n')); await p.click('[data-paste]'); await Promise.all([p.waitForNavigation(), p.click('[data-paste]')]); await ready();
+  return st((n) => { ok(g.inv.count('relic') === 7 && g.tier === 5, 'partie transférée'); ok(JSON.parse(localStorage['deepdrift.save.v1.avant']).tier === 2, 'ancienne partie gardée'); return n; }, code.length + ' caractères');
+};
+scenarios.fichier = async (p) => { // version ordinateur : la partie suit dans un autre navigateur grâce au fichier
+  const url = p.url().replace('?test', '?test&disque'), open = async (q) => { await q.goto(url); await q.waitForFunction('window.game', null, { timeout: 60000 }); await q.evaluate(helpers); }, file = saves + '/deepdrift.json', wait = async (f) => { for (let i = 0; i < 50; i++) { if (existsSync(file) && f(JSON.parse(readFileSync(file, 'utf8')))) return; await p.waitForTimeout(100); } throw new Error('fichier non écrit'); };
+  await open(p); await p.evaluate(() => { start(); step(0.3); g.inv.items.relic = 9; ok(g.save(), 'enregistre'); }); await wait((s) => s.inv.relic === 9);
+  const ctx = await p.context().browser().newContext({ viewport: { width: 640, height: 360 } }), q = await ctx.newPage(); await open(q); await q.evaluate(() => { ok(g.hasSave && g.inv.count('relic') === 9, 'reprise depuis le fichier'); });
+  await Promise.all([q.waitForNavigation(), q.evaluate(() => { g.newGame(); })]); await q.waitForFunction('window.game'); await wait((s) => s.neuf); await ctx.close();
+  // le premier navigateur a une partie plus ancienne que la remise à zéro : elle ne revient pas
+  await p.evaluate(() => { g.save = () => true; }); await open(p); const r = (await fetch(new URL('/__sauvegarde/', url))).status; if (r !== 403) throw new Error('accès sans en-tête : ' + r); if (!existsSync(saves + '/deepdrift.partie-precedente.json')) throw new Error('copie de la partie précédente');
+  return p.evaluate(() => { ok(!g.hasSave, 'nouvelle partie respectée'); return 'ok'; });
 };
 scenarios.rendu = async (p) => { await p.evaluate(() => { start(); step(0.5); g.render(0.016); g.player.teleport(new V(16, -8, 14)); step(0.3); g.render(0.016); }); return 'ok'; };
 

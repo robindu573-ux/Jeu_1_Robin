@@ -101,4 +101,6 @@ b.plus { color: var(--green); } b.minus { color: #ff8a7a; } .pwc { margin-bottom
 .note { min-height: 24px; margin: -14px 0 16px; font-size: 17px; color: var(--green); }
 .film { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 1s; } .film.on { opacity: 1; }
 .menu.away { opacity: 0 !important; visibility: hidden; transition: opacity .4s, visibility 0s .4s; }
-.unfilm { position: absolute; right: 28px; bottom: 28px; display: none; pointer-events: auto; } .unfilm.on { display: block; }
+.skip { position: absolute; inset: 0; display: none; padding: 0; border: 0; background: none; pointer-events: auto; cursor: pointer; } .skip.on { display: block; } .skip:hover { background: none; }
+.skip span { position: absolute; right: 32px; bottom: 28px; font-size: 18px; color: var(--ink); text-shadow: 0 1px 6px #000; animation: hint 1s 1.5s both; } @keyframes hint { from { opacity: 0; } }
+.move { display: none; max-width: 520px; margin: -6px 0 24px; padding: 14px 16px; background: var(--panel); font-size: 17px; } .move.on { display: grid; gap: 10px; justify-items: start; } .move textarea { width: 100%; padding: 8px 10px; resize: vertical; color: var(--ink); background: rgba(0, 0, 0, .4); border: 1px solid var(--line); font: 14px/1.4 ui-monospace, Consolas, monospace; user-select: text; } .move .note { margin: 0; }

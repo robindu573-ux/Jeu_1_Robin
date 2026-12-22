@@ -16,7 +16,7 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   supercell: { name: 'Supercondensateur', model: 'd_supercell', color: '#4aa8ff', from: 'Assembleur : 2 batteries + bobine + cristal' },
   volt: { name: 'Éclat voltaïque', model: 'd_volt', color: '#ffb52e', from: 'Paratonnerre pendant l’orage, anguilles, drones voltaïques' },
   fish: { name: 'Poisson', model: 'fish', color: '#9fc0cf', from: 'Treuil, ferme aquacole', use: '+20 PV' },
-  rarefish: { name: 'Poisson abyssal', model: 'fish', icon: 'rarefish', color: '#58f0d0', from: 'Treuil sous 38 m, baudroies', use: '+60 PV' },
+  rarefish: { name: 'Poisson abyssal', model: 'rarefish', icon: 'rarefish', color: '#58f0d0', from: 'Treuil sous 38 m, baudroies', use: '+60 PV' },
   relic: { name: 'Relique', model: 'd_relic', color: '#e3b04b', from: 'Coffres d’arme, réacteurs, contrats' },
   core: { name: 'Cœur d’énergie', model: 'd_core', color: '#4aa8ff', from: 'Réacteurs des ruines' },
   crystal: { name: 'Cristal abyssal', model: 'crystal', color: '#25f0c0', from: 'Ruines et grands fonds (couteau)' },

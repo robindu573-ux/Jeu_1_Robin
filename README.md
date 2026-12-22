@@ -35,6 +35,12 @@ L'Arche Tempête (122 m) s'ouvre au palier 9 ; le Phare Hadal, à charger de 150
 Un site déjà sécurisé peut être rejoué « corrompu » : nouveau plan, ennemis plus durs, meilleur butin.
 Tout l'équilibrage (paliers, recettes, contrats) est dans `src/progress.ts` ; machines dans `src/base/Base.ts`.
 
+## Sauvegardes
+
+La partie est enregistrée dans le navigateur. Avec `npm run dev` (ou `Jouer.bat`), elle est aussi écrite dans `sauvegarde/deepdrift.json`,
+et « Sauvegarder » l'envoie sur la branche `sauvegarde` du dépôt GitHub (sans toucher au code). Un ordinateur sans partie la récupère de là.
+Pour passer d'une version du jeu à l'autre : menu principal, « Transférer ma partie ».
+
 ## Énergie
 
 Le surplus de courant charge les accumulateurs, puis le phare ; en cas de manque, la réserve se vide avant que les machines ralentissent.

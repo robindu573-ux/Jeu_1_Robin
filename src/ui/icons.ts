@@ -4,7 +4,7 @@ const one = (id: string, o: Partial<IconDef> = {}): IconDef => ({ id, parts: [[i
 const gun = { yaw: -1.25, pitch: 0.18, roll: -0.6 };
 export const ICONS: IconDef[] = [
   one('d_scrap'), one('d_plastic'), one('d_gear', { pitch: 0.9 }), one('d_ingot'), one('d_polymer'), one('d_circuit', { pitch: 0.95 }), one('d_titanium'), one('d_servo'),
-  one('d_battery', { yaw: 2.6 }), one('d_alloy'), one('fish', { yaw: -1.3, pitch: 0.2 }), { id: 'rarefish', parts: [['fish']], yaw: -1.3, pitch: 0.2, tint: 0x20ffc0 }, one('d_relic', { pitch: 0.25 }), one('d_core'), one('crystal', { pitch: 0.2 }), one('d_data', { yaw: 2.65, pitch: 0.2 }),
+  one('d_battery', { yaw: 2.6 }), one('d_alloy'), one('fish', { yaw: -1.3, pitch: 0.2 }), { id: 'rarefish', parts: [['rarefish']], yaw: -1.3, pitch: 0.2 }, one('d_relic', { pitch: 0.25 }), one('d_core'), one('crystal', { pitch: 0.2 }), one('d_data', { yaw: 2.65, pitch: 0.2 }),
   one('harpoon_bolt', { ...gun, roll: -0.75 }), one('plasma_cell', { pitch: 0.3 }), one('shell', { pitch: 0.3 }), one('torp', gun), one('d_med', { pitch: 0.7 }),
   one('harpoon_gun', gun), one('plasma_gun', gun), one('knife', gun), one('scatter_gun', gun), one('torpedo_gun', gun),
   one('e_tank', { pitch: 0.2 }), one('e_suit', { yaw: 2.65, pitch: 0.12 }), one('e_suit2', { yaw: 2.65, pitch: 0.12 }), one('e_fins', { pitch: 0.9 }), one('e_armor', { yaw: 2.65, pitch: 0.15 }), one('e_chip', { pitch: 0.8 }), one('e_engine', { pitch: 0.2, yaw: 0.9 }), one('e_line'), one('e_tool', { yaw: -1.1, pitch: 0.25 }), one('e_key', { yaw: 0.4, pitch: 0.12 }),

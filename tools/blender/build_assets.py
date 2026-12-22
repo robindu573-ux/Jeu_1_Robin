@@ -769,14 +769,20 @@ def creatures():
 
     # poisson (banc)
     p = Part("fish")
+    # corps fuselé, ventre plus rond que le dos ; la peau est peinte par src/world/fish.ts (même repère)
     rows = []
-    for i in range(9):
-        t = i / 8
-        r = .11 * sin(pi * min(1, t * .9 + .06)) ** .8
-        rows.append([(cos(a / 10 * 2 * pi) * r * .5, .3 - t * .6, sin(a / 10 * 2 * pi) * r) for a in range(10)])
+    for i in range(19):
+        t = i / 18
+        r = .118 * max(.02, sin(pi * min(1, t * .9 + .045))) ** .72
+        rows.append([(cos(a / 16 * 2 * pi) * r * .46, .3 - t * .6, sin(a / 16 * 2 * pi) * r * (1 if a <= 8 else 1.12)) for a in range(16)])
     p.loft(rows, "fish", close=True, caps=True)
-    fin(p, [(0, -.27, 0), (0, -.45, .13), (0, -.38, 0), (0, -.45, -.13)], "fish", .012)
-    fin(p, [(0, .08, .09), (0, -.08, .18), (0, -.14, .07)], "fish", .01)
+    fin(p, [(0, -.265, .016), (0, -.35, .07), (0, -.47, .15), (0, -.425, .05), (0, -.4, 0), (0, -.425, -.05), (0, -.47, -.15), (0, -.35, -.07), (0, -.265, -.016)], "fish", .008)
+    fin(p, [(0, .1, .095), (0, .03, .175), (0, -.03, .165), (0, -.1, .125), (0, -.15, .075)], "fish", .007)
+    fin(p, [(0, -.17, .065), (0, -.2, .1), (0, -.235, .04)], "fish", .006)
+    fin(p, [(0, -.08, -.115), (0, -.15, -.165), (0, -.2, -.1), (0, -.225, -.045)], "fish", .006)
+    fin(p, [(0, .08, -.115), (0, .02, -.17), (0, .01, -.12)], "fish", .006)
+    for sx in (-1, 1):  # nageoires pectorales, écartées du corps
+        p.loft([[(sx * .047, .13, -.03), (sx * .1, .02, -.075), (sx * .095, 0, -.05), (sx * .047, .1, -.012)], [(sx * .047, .13, -.036), (sx * .1, .02, -.081), (sx * .095, 0, -.056), (sx * .047, .1, -.018)]], "fish", close=True, caps=True)
     p.build(ao=0, angle=70)
     export("creatures")
 

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { fishSkin, fishUV } from '../world/fish';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 const GROUPS = ['boat', 'weapons', 'base', 'dungeon', 'creatures', 'props', 'sites', 'gear', 'energy'];
@@ -35,7 +36,7 @@ function buildMaterials() {
   mats.blade = pbr('gunmetal', { color: 0xffffff, map: null, roughness: 0.75, metalness: 1 });
   mats.gold = pbr('gunmetal', { color: 0xd9a441, map: null, roughness: 0.9 });
   mats.tooth = new THREE.MeshStandardMaterial({ color: 0xd8d2b8, roughness: 0.35 });
-  mats.fish = new THREE.MeshStandardMaterial({ color: 0x9fb4bc, roughness: 0.28, metalness: 0.65 });
+  mats.fish = fishSkin('mackerel');
   mats.leaf = new THREE.MeshStandardMaterial({ color: 0x4c7a35, roughness: 0.7, side: THREE.DoubleSide });
   mats.em_red = emissive(0xff2a14, 5);
   mats.em_cyan = emissive(0x28d8ff, 2.6);
@@ -97,6 +98,7 @@ export async function loadAssets(onProgress: (p: number) => void) {
         const mat = mats[name];
         if (!mat) console.warn('matériau inconnu', name);
         m.material = mat ?? mats.rust;
+        if (name === 'fish') fishUV(m.geometry);
         m.castShadow = name !== 'glass' && !name.startsWith('em_');
         m.receiveShadow = true;
       });
@@ -105,6 +107,7 @@ export async function loadAssets(onProgress: (p: number) => void) {
     }
     tick(0);
   }));
+  const deep = models.get('fish')!.clone(true); deep.name = 'rarefish'; deep.traverse((o) => { if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).material = fishSkin('abyssal'); }); models.set('rarefish', deep);
 }
 
 export const modelNames = () => [...models.keys()];

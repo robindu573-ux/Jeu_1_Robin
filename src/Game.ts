@@ -12,6 +12,7 @@ import { Ocean } from './world/Ocean';
 import { Particles } from './world/Particles';
 import { Pickups } from './world/Pickups';
 import { Relays } from './world/Relays';
+import { eraseSave, SAVE, store, writeSave } from './core/saves';
 import { Sky } from './world/Sky';
 import { Terrain } from './world/Terrain';
 import { Combat, type Target } from './player/Combat';
@@ -28,8 +29,7 @@ import { contractHave, makeContract, newStats, newUpgrades, recipe, recipeCost, 
 
 export interface Interactable { pos: THREE.Vector3; r: number; label: () => string | null; use: () => void; /** Action secondaire, touche G. */ alt?: () => void; }
 type Mode = 'ocean' | 'dungeon';
-const SAVE = 'deepdrift.save.v1', OPTS = 'deepdrift.opts.v1';
-const store = { get(k: string) { try { return JSON.parse(localStorage.getItem(k) ?? 'null'); } catch { return null; } }, set(k: string, v: unknown) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; /* stockage indisponible */ } }, del(k: string) { try { localStorage.removeItem(k); } catch { /* idem */ } } };
+const OPTS = 'deepdrift.opts.v1';
 const ABSORB: [number, number, number] = [0.15, 0.046, 0.034];
 const FLIP = new THREE.Vector3();
 
@@ -210,7 +210,9 @@ export class Game {
 
   resume() { this.audio.start(); if (!this.player.alive) this.respawn(); this.paused = false; this.started = true; this.ui.menu(null); void this.input.capture(); }
   pause() { this.paused = true; this.input.release(); this.save(); this.ui.menu('pause'); }
-  newGame() { store.del(SAVE); this.save = () => true; location.reload(); }
+  /** Repart d'une page neuve sans que la partie en cours n'écrase la nouvelle. */
+  reload(after: Promise<unknown>) { this.save = () => true; void after.then(() => { try { sessionStorage.setItem('deepdrift.vu', '1'); } catch { /* sans importance */ } location.reload(); }); }
+  newGame() { this.reload(eraseSave()); }
   onDeath() {
     this.input.buttons = 0; if (this.base.building) this.base.toggleBuild(false); this.boat.winch.stop();
     setTimeout(() => { this.paused = true; this.input.release(); this.ui.menu('dead'); }, 1800);
@@ -284,7 +286,7 @@ export class Game {
   save = (): boolean => {
     if (!this.player.alive || !this.started) return this.hasSave;
     const b = this.base, p = this.player, r = (v: number) => Math.round(v * 100) / 100, q = this.dungeon ? this.entryPos : p.pos;
-    const ok = store.set(SAVE, {
+    const ok = writeSave({
       at: !this.dungeon && (p.seat || p.grounded === this.boat.set) ? 'boat' : [r(q.x), r(q.y), r(q.z), r(p.yaw)], hp: Math.round(p.hp), kj: Math.round(b.factory.stored), off: [...b.factory.off], rel: [...this.relays.done], day: this.day, raid: this.raidNight,
       inv: this.inv.items, up: this.upgrades, tier: this.tier, con: this.contracts, own: [...this.weapons.owned], mag: this.weapons.mag, hour: this.sky.hour, goal: this.goal, flags: [...this.flags], stats: this.stats, col: this.pickups.collected,
       boat: [this.boat.pos.x, this.boat.pos.z, this.boat.yaw], tiles: [...b.tiles], sites: Object.fromEntries(SITES.map((s) => [s.id, { l: [...this.sites[s.id].looted], k: this.sites[s.id].key, c: this.sites[s.id].cleared, v: this.sites[s.id].level, w: this.sites[s.id].won }])),
