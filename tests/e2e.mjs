@@ -161,6 +161,15 @@ scenarios.energie = async (p) => p.evaluate(() => {
   P.teleport(new V(4, 1.2, 5)); F.env.extra = 0; for (const q of [49990, 99990, 149999]) { M.beacon.t = q; g.enemies = []; F.stored = 1e9; step(1.5); if (q < 1e5) ok(g.enemies.length >= 8, 'raid du phare ' + g.enemies.length); for (const o of g.enemies) o.dispose(); g.enemies = []; } ok(g.flags.has('beacon'), 'phare allumé');
   g.save(); return { kw: +F.supply.toFixed(1), kj: Math.round(F.stored) };
 });
+scenarios.cinematique = async (p) => {
+  const on = (q) => p.waitForFunction(q, null, { timeout: 20000 });
+  await on(() => { const v = document.querySelector('.film'); return v.classList.contains('on') && v.currentTime > 0.3; });
+  await p.click('[data-film]', { timeout: 15000 }); await on(() => document.querySelector('.menu').classList.contains('away'));
+  await p.waitForTimeout(600); await p.keyboard.press('Escape'); await on(() => !document.querySelector('.menu').classList.contains('away'));
+  await p.click('[data-film]', { timeout: 15000 }); await p.click('.unfilm', { timeout: 15000 });
+  await p.click('[data-go]', { timeout: 15000 }); await on(() => { const v = document.querySelector('.film'); return v.paused && !v.classList.contains('on') && !window.game.paused; });
+  return p.evaluate(() => { g.toMenu(); return +document.querySelector('.film').duration.toFixed(1); });
+};
 scenarios.rendu = async (p) => { await p.evaluate(() => { start(); step(0.5); g.render(0.016); g.player.teleport(new V(16, -8, 14)); step(0.3); g.render(0.016); }); return 'ok'; };
 
 const want = process.argv.slice(2), names = want.length ? want : Object.keys(scenarios);

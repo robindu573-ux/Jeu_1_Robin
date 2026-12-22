@@ -5,6 +5,8 @@ Three.js (WebGL 2) + TypeScript + Vite ; modèles et textures générés par scr
 
 ## Lancer
 
+[Node.js](https://nodejs.org) 22 ou plus récent est requis. Sous Windows, double-cliquer sur `Jouer.bat` installe et lance tout.
+
 ```bash
 npm install
 npm run dev
@@ -64,6 +66,7 @@ Python 3.13 requis (version imposée par `bpy` 5.3).
 pip install -r tools/blender/requirements.txt
 npm run assets
 npm run icons   # images des menus, rendues depuis les modèles
+node tools/cinematic.mjs /tmp/film && node tools/cinematic.mjs /tmp/film --join   # cinématique du menu (Playwright + ffmpeg)
 ```
 
 ## Tests

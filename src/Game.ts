@@ -464,6 +464,7 @@ export class Game {
     this.weapons.scene.visible = false; this.input.endFrame();
   }
   frame(dt: number) {
+    if (this.paused && this.ui.filming) return;
     if (this.paused) { if (this.time === 0 || this.menuCam) { this.menuCam = true; this.idle(dt); } }
     else { this.menuCam = false; this.weapons.scene.visible = true; if (this.ui.blocking) { if (this.input.hit('Tab') || this.input.hit('Escape')) { this.ui.closeInventory(); this.input.pressed.clear(); } } this.update(dt); }
     this.render(dt);

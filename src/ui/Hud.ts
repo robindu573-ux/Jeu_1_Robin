@@ -43,7 +43,9 @@ export class Hud {
       <div class="buildbar" data-e="build"></div>
     </div>
     <div class="panel" data-e="inv"></div>
+    <video class="film" data-e="film" muted playsinline loop preload="none" aria-hidden="true"></video>
     <div class="panel menu" data-e="menu"></div>
+    <button class="unfilm" data-e="unfilm">Retour au menu</button>
     <div class="load" data-e="load"><span>Mise à l’eau…</span><i><b data-e="lbar"></b></i></div>`;
     root.querySelectorAll<HTMLElement>('[data-e]').forEach((x) => (this.e[x.dataset.e!] = x));
     root.style.setProperty('--icons', iconSheet()); this.bindInv();
@@ -182,8 +184,24 @@ export class Hud {
   }
   private stateKey() { const g = this.g; const f = g.base.factory; return JSON.stringify([g.inv.items, g.stats, g.tier, this.tab === 'power' ? [Math.round(f.supply), Math.round(f.stored / 5), [...f.off], Math.round((g.base.beacon?.t ?? 0) / 100)] : 0, this.tab === 'jobs' ? Math.round(f.stored / 20) : 0]); }
 
+  /** Cinématique du menu : tourne derrière l'écran titre ; full = seule à l'écran. */
+  private film(on: boolean, full = false) {
+    const v = this.e.film as HTMLVideoElement, calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this.e.menu.classList.toggle('away', on && full); this.e.unfilm.classList.toggle('on', on && full);
+    if (!on || (calm && !full)) { v.classList.remove('on'); v.pause(); return; }
+    if (!v.src) { // vidéo illisible : la vue du jeu en direct reste derrière le menu
+      v.src = './assets/intro.webm'; v.onplaying = () => { if (this.e.menu.classList.contains('on')) v.classList.add('on'); };
+      v.onerror = () => { v.classList.remove('on'); this.e.menu.classList.remove('away'); this.e.unfilm.classList.remove('on'); this.e.menu.querySelector('[data-film]')?.remove(); };
+      this.e.unfilm.onclick = () => this.film(true);
+      addEventListener('keydown', (e) => { if (this.e.unfilm.classList.contains('on') && ['Escape', 'Enter', 'Space'].includes(e.code)) { e.preventDefault(); this.film(true); } });
+    }
+    if (full) v.currentTime = 0;
+    v.play().catch(() => {});
+  }
+  /** Vrai quand la vidéo cache entièrement la 3D : inutile de la calculer. */
+  get filming() { const v = this.e.film as HTMLVideoElement; return v.classList.contains('on') && !v.paused && v.currentTime > 1.2; }
   menu(kind: 'start' | 'pause' | 'dead' | 'end' | 'light' | null, note = '') {
-    const m = this.e.menu, g = this.g; m.classList.toggle('on', !!kind); this.e.hud.classList.toggle('on', !kind);
+    const m = this.e.menu, g = this.g; m.classList.toggle('on', !!kind); this.e.hud.classList.toggle('on', !kind); this.film(kind === 'start');
     if (!kind) return;
     const T = {
       start: ['Deep<br>Drift', 'Une plateforme, un bateau, et huit ruines qui dorment sous la houle. Récupérez, automatisez, plongez.'],
@@ -192,7 +210,7 @@ export class Hud {
       end: ['La mer<br>se calme', `Le Nexus s’est tu. ${g.stats.kills} créatures abattues, ${g.stats.caught} prises remontées, ${g.stats.built} constructions, ${g.stats.contracts} contrats. Mais l’orage gronde : récoltez la foudre et débloquez le palier 8, une centrale s’est réveillée à l’est.`],
       light: ['L’océan<br>rallumé', `Le phare Hadal perce la nuit. ${g.stats.kills} créatures abattues, ${g.stats.built} constructions, ${g.relays.done.size} relais en ligne. Les ruines se corrompent toujours : replongez, elles seront plus dures et mieux garnies.`],
     }[kind];
-    m.innerHTML = `<div><h1>${T[0]}</h1><p class="sub">${T[1]}${matchMedia('(pointer: coarse)').matches ? '<br><br>Ce jeu se joue au clavier et à la souris, sur ordinateur.' : ''}</p><div class="b"><button class="main" data-go>${{ start: g.hasSave ? 'Continuer' : 'Prendre la mer', pause: 'Reprendre', dead: 'Se réveiller à la base', end: 'Continuer', light: 'Continuer' }[kind]}</button>${kind === 'start' ? (g.hasSave ? '<button data-new>Nouvelle partie</button>' : '') : '<button data-quit>Sauvegarder et retourner au menu</button>'}${kind === 'pause' ? '<button data-save>Sauvegarder</button>' : ''}</div><p class="note" data-note role="status">${note}</p>
+    m.innerHTML = `<div><h1>${T[0]}</h1><p class="sub">${T[1]}${matchMedia('(pointer: coarse)').matches ? '<br><br>Ce jeu se joue au clavier et à la souris, sur ordinateur.' : ''}</p><div class="b"><button class="main" data-go>${{ start: g.hasSave ? 'Continuer' : 'Prendre la mer', pause: 'Reprendre', dead: 'Se réveiller à la base', end: 'Continuer', light: 'Continuer' }[kind]}</button>${kind === 'start' ? (g.hasSave ? '<button data-new>Nouvelle partie</button>' : '') + '<button data-film>Voir la cinématique</button>' : '<button data-quit>Sauvegarder et retourner au menu</button>'}${kind === 'pause' ? '<button data-save>Sauvegarder</button>' : ''}</div><p class="note" data-note role="status">${note}</p>
       <div class="opts"><label for="q">Qualité</label><select id="q">${['Basse', 'Moyenne', 'Haute'].map((n, i) => `<option value="${i}" ${g.quality === i ? 'selected' : ''}>${n}</option>`).join('')}</select>
       <label for="v">Volume</label><input id="v" type="range" min="0" max="1" step=".05" value="${g.volume}"><label for="s">Sensibilité</label><input id="s" type="range" min=".0006" max=".005" step=".0001" value="${g.player?.sens ?? 0.0021}"></div>
       <div class="keys">${([['ZQSD / WASD', 'se déplacer, piloter'], ['Souris', 'viser · clic : tirer · clic droit : épauler'], ['Espace / C', 'sauter, monter / descendre'], ['Maj', 'courir, nager vite, moteur à fond'], ['E', 'interagir'], ['R', 'recharger'], ['1 à 6 / molette', 'changer d’arme'], ['F', 'lampe torche'], ['B', 'construire · T : catégorie'], ['Tab', 'soute, fabrication, recherche, énergie, contrats'], ['G', 'changer la recette d’un assembleur'], ['V', 'sonar'], ['H', 'se soigner']]).map(([k, d]) => `<div><kbd>${k}</kbd><span>${d}</span></div>`).join('')}</div></div>`;
@@ -201,6 +219,7 @@ export class Hud {
     const sv = m.querySelector<HTMLElement>('[data-save]'), qt = m.querySelector<HTMLElement>('[data-quit]');
     if (sv) sv.onclick = () => { const ok = g.save(); say.textContent = ok ? `Partie sauvegardée${g.dungeon ? ' : vous reprendrez devant le sas' : ''}.` : FAIL; };
     if (qt) qt.onclick = () => { const ok = g.toMenu(); this.e.menu.querySelector('[data-note]')!.textContent = ok ? 'Partie sauvegardée.' : FAIL; };
+    const fm = m.querySelector<HTMLElement>('[data-film]'); if (fm) fm.onclick = () => this.film(true, true);
     const n = m.querySelector<HTMLElement>('[data-new]');
     if (n) n.onclick = () => { if (n.dataset.sure) g.newGame(); else { n.dataset.sure = '1'; n.textContent = 'Effacer la sauvegarde ?'; } };
     m.querySelector<HTMLSelectElement>('#q')!.onchange = (e) => g.setQuality(+(e.target as HTMLSelectElement).value);

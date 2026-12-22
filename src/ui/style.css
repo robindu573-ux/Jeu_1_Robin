@@ -99,3 +99,6 @@ b.plus { color: var(--green); } b.minus { color: #ff8a7a; } .pwc { margin-bottom
 .pw { display: grid; grid-template-columns: 52px 1fr auto 84px; align-items: center; gap: 10px; padding: 3px 8px 3px 4px; margin-bottom: 3px; background: rgba(255, 255, 255, .05); } .pw strong { font-size: 17px; font-weight: 600; } .pw b { font-variant-numeric: tabular-nums; font-weight: 600; } .pw button { padding: 4px 0; font-size: 15px; } .pw.off .ico { filter: saturate(.3) brightness(.6); } .pw.off strong, .pw.off b { color: var(--dim); }
 .rels { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 4px; } .rel { display: flex; align-items: center; gap: 8px; padding: 4px 8px 4px 2px; background: rgba(255, 255, 255, .05); font-size: 15px; line-height: 1.15; color: var(--dim); } .rel strong { color: var(--ink); } .rel.on { background: rgba(127, 217, 154, .13); color: var(--green); }
 .note { min-height: 24px; margin: -14px 0 16px; font-size: 17px; color: var(--green); }
+.film { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 1s; } .film.on { opacity: 1; }
+.menu.away { opacity: 0 !important; visibility: hidden; transition: opacity .4s, visibility 0s .4s; }
+.unfilm { position: absolute; right: 28px; bottom: 28px; display: none; pointer-events: auto; } .unfilm.on { display: block; }
