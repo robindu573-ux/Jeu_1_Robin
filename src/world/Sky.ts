@@ -32,14 +32,18 @@ export class Sky {
 
   constructor(renderer: THREE.WebGLRenderer) {
     this.pmrem = new THREE.PMREMGenerator(renderer);
-    const mat = new THREE.ShaderMaterial({
-      uniforms: env, side: THREE.BackSide, depthWrite: false, depthTest: true,
+    // deux versions : le ciel affiché s'arrête à l'horizon, celui des reflets reste complet
+    const make = (defines: Record<string, number>) => new THREE.ShaderMaterial({
+      defines, uniforms: env, side: THREE.BackSide, depthWrite: false, depthTest: true,
       vertexShader: `varying vec3 vD; void main(){ vD = position; vec4 p = projectionMatrix * vec4(mat3(modelViewMatrix) * position, 1.); gl_Position = p.xyww; }`,
       fragmentShader: `${ENV_GLSL}
         varying vec3 vD;
         float h31(vec3 p){ p = fract(p * .1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
         void main(){
-          vec3 d = normalize(vD);
+          vec3 d = normalize(vD); 
+          #ifdef HORIZON
+          if (d.y < -.04) discard; // caché par la mer
+          #endif
           vec3 c = skyBase(d);
           vec4 cl = clouds(d);
           float s = dot(d, uSunDir);
@@ -57,10 +61,10 @@ export class Sky {
           gl_FragColor = vec4(c, 1.);
         }`,
     });
-    this.dome = new THREE.Mesh(new THREE.SphereGeometry(100, 32, 24), mat);
+    this.dome = new THREE.Mesh(new THREE.SphereGeometry(100, 32, 24), make({ HORIZON: 1 }));
     this.dome.frustumCulled = false;
-    this.dome.renderOrder = -10;
-    this.scene.add(this.dome.clone());
+    this.dome.renderOrder = 10; // après les objets : seuls les pixels de ciel visibles sont calculés
+    const all = this.dome.clone(); all.material = make({}); this.scene.add(all);
     const s = this.sun.shadow;
     this.sun.castShadow = true;
     s.mapSize.set(2048, 2048);
@@ -123,7 +127,7 @@ export class Sky {
   /** Régénère l'éclairage d'environnement PBR depuis le ciel (toutes les quelques secondes). */
   updateEnvironment(scene: THREE.Scene, dt: number, force = false) {
     if ((this.envT -= dt) > 0 && !force) return;
-    this.envT = 7;
+    this.envT = 12;
     const old = this.envRT;
     this.envRT = this.pmrem.fromScene(this.scene, 0, 0.1, 1000);
     scene.environment = this.envRT.texture;

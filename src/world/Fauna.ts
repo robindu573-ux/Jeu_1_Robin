@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { instanced } from '../core/Assets';
 import { fishSkin } from './fish';
 import { Rng } from '../core/util';
-import type { Terrain } from './Terrain';
+import { drowned, type Terrain } from './Terrain';
 
 export interface School { x: number; y: number; z: number; r: number; sp: number; n: number; g: THREE.Group; ph: number[]; tall: number; }
 /** Bancs de poissons : orbites bruitées, instanciées ; servent aussi d'échos sonar et de zones de pêche. */
@@ -23,9 +23,12 @@ export class Fauna {
       this.schools.push({ x, y: Math.min(-2.5, h * rng.range(0.35, 0.8)), z, r: rng.range(3, 6), sp: rng.range(0.25, 0.5), n, g, tall: kind === 'sergeant' ? 1.45 : kind === 'snapper' ? 1.22 : 1, ph: Array.from({ length: n * 3 }, () => rng.next()) });
     }
   }
-  update(t: number, cam: THREE.Vector3) {
+  private fr = new THREE.Frustum(); private vp = new THREE.Matrix4(); private ball = new THREE.Sphere();
+  update(t: number, view: THREE.PerspectiveCamera, under: boolean) {
+    const cam = view.position; this.fr.setFromProjectionMatrix(this.vp.multiplyMatrices(view.projectionMatrix, view.matrixWorldInverse));
     for (const s of this.schools) {
-      s.g.visible = Math.hypot(s.x - cam.x, s.z - cam.z) < 75 && cam.y < 3;
+      const far = Math.hypot(s.x - cam.x, s.z - cam.z), R = s.r * 1.3 + 9;
+      s.g.visible = far < 75 && cam.y < 3 && this.fr.intersectsSphere(this.ball.set(this.p.set(s.x, s.y, s.z), R)) && !drowned(cam, under, Math.max(0, far - R), s.y + 2);
       if (!s.g.visible) continue;
       const cx = s.x + Math.sin(t * 0.05 + s.r) * 6, cz = s.z + Math.cos(t * 0.04) * 6;
       for (let i = 0; i < s.n; i++) {

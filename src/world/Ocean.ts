@@ -7,7 +7,7 @@ const f = (v: number) => v.toFixed(3);
 
 export class Ocean {
   time = 0;
-  mesh: THREE.Mesh;
+  mesh = new THREE.Group();
   uniforms = {
     ...env,
     tScene: { value: null as THREE.Texture | null },
@@ -24,19 +24,17 @@ export class Ocean {
   };
 
   constructor() {
-    const RINGS = 230, SEG = 220, pos: number[] = [0, 0, 0], idx: number[] = [];
+    const RINGS = 230, SEG = 220, pos: number[] = [0, 0, 0];
+    let idx: number[] = [];
     for (let r = 0; r < RINGS; r++) {
       const R = 0.5 * Math.pow(1.0382, r) + r * 0.12;
       for (let s = 0; s < SEG; s++) { const a = ((s + (r % 2) * 0.5) / SEG) * Math.PI * 2; pos.push(Math.cos(a) * R, 0, Math.sin(a) * R); }
     }
-    for (let s = 0; s < SEG; s++) idx.push(0, 1 + ((s + 1) % SEG), 1 + s);
-    for (let r = 0; r < RINGS - 1; r++) for (let s = 0; s < SEG; s++) {
+    const tri = (r: number, s: number) => {
       const a = 1 + r * SEG + s, b = 1 + r * SEG + ((s + 1) % SEG), c = a + SEG, d = b + SEG;
       if (r % 2) idx.push(a, b, d, a, d, c); else idx.push(a, b, c, b, d, c);
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setIndex(idx);
+    };
+    const P = new THREE.Float32BufferAttribute(pos, 3);
     const m = new THREE.ShaderMaterial({
       uniforms: this.uniforms, side: THREE.DoubleSide, transparent: true, depthWrite: true,
       vertexShader: `${WAVES_GLSL}
@@ -138,13 +136,22 @@ export class Ocean {
           gl_FragColor = vec4(col, 1.);
         }`,
     });
-    this.mesh = new THREE.Mesh(g, m);
-    this.mesh.frustumCulled = false; this.mesh.renderOrder = -1;
+    // disque central puis secteurs : les secteurs hors champ ne sont pas dessinés
+    const part = () => {
+      const g = new THREE.BufferGeometry(), b = new THREE.Box3(), v = new THREE.Vector3(); g.setAttribute('position', P); g.setIndex(idx);
+      for (const i of idx) b.expandByPoint(v.fromBufferAttribute(P, i)); b.min.y = -5; b.max.y = 5; g.boundingBox = b; g.boundingSphere = b.getBoundingSphere(new THREE.Sphere()); g.boundingSphere.radius += 3; idx = [];
+      const q = new THREE.Mesh(g, m); q.renderOrder = -1; this.mesh.add(q);
+    };
+    const CUTS = [70, 140, RINGS - 1], N = 11;
+    for (let s = 0; s < SEG; s++) idx.push(0, 1 + ((s + 1) % SEG), 1 + s);
+    for (let r = 0; r < CUTS[0]; r++) for (let s = 0; s < SEG; s++) tri(r, s);
+    part();
+    for (let c = 0; c < 2; c++) for (let k = 0; k < N; k++) { for (let r = CUTS[c]; r < CUTS[c + 1]; r++) for (let s = (k * SEG) / N; s < ((k + 1) * SEG) / N; s++) tri(r, s); part(); }
   }
   height(x: number, z: number) { return waveHeight(x, z, this.time, env.uAmp.value); }
   update(dt: number, cam: THREE.Vector3) {
     this.time += dt;
     env.uTime.value = this.time;
-    this.uniforms.uCenter.value.set(cam.x, cam.z);
+    this.uniforms.uCenter.value.set(cam.x, cam.z); this.mesh.position.set(cam.x, 0, cam.z); // ne sert qu'au tri par champ de vision
   }
 }

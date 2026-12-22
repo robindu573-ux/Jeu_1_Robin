@@ -52,6 +52,8 @@ La réserve (kJ) sert aussi aux tours Tesla, au dôme, à la borne de recharge e
 ```
 tools/blender/textures.py      textures PBR tileables (albedo, normal, ORM) → public/assets/tex/*.webp
 tools/blender/build_assets.py  modèles bpy, UV cubiques, AO Cycles en vertex color → public/assets/*.glb
+tools/pack.mjs                 allège les .glb (à relancer après chaque génération)
+src/render/Batcher.ts          regroupe les objets identiques en un seul dessin, trie ce qui est hors champ
 src/Game.ts                    orchestration : modes océan / donjon, ambiance, sauvegarde, objectifs
 src/core                       assets, collisions, entrées, audio synthétisé
 src/render/Pipeline.ts         scène HDR → milieu (brume, caustiques, rayons) → eau → arme → bloom → ACES

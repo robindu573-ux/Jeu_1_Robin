@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:e2e": "node tests/e2e.mjs",
-    "assets": "python tools/blender/textures.py && python tools/blender/build_assets.py",
+    "assets": "python tools/blender/textures.py && python tools/blender/build_assets.py && node tools/pack.mjs",
     "icons": "node tools/icons.mjs"
   },
   "dependencies": {

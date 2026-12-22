@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { fishSkin, fishUV } from '../world/fish';
 import { iconCell } from '../ui/icons';
+import { BATCH } from '../render/Batcher';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 const GROUPS = ['boat', 'weapons', 'base', 'dungeon', 'creatures', 'props', 'sites', 'gear', 'energy'];
@@ -73,6 +74,13 @@ function buildMaterials() {
   mats.kelp = kelp;
 }
 
+/** Lit un modèle, compressé (jeu construit, voir vite.config.ts) ou non. */
+async function bytes(url: string) {
+  const r = await fetch(url); if (!r.ok) throw new Error(`${url} : ${r.status}`);
+  const b = await r.arrayBuffer(), h = new Uint8Array(b, 0, 2); if (h[0] !== 0x1f || h[1] !== 0x8b) return b;
+  return new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+}
+
 export async function loadAssets(onProgress: (p: number) => void) {
   const tl = new THREE.TextureLoader();
   const base = import.meta.env.BASE_URL + 'assets/';
@@ -98,7 +106,7 @@ export async function loadAssets(onProgress: (p: number) => void) {
   buildMaterials();
   const loader = new GLTFLoader();
   await Promise.all(GROUPS.map(async (g) => {
-    const gltf = await loader.loadAsync(`${base}${g}.glb`);
+    const gltf = await loader.parseAsync(await bytes(`${base}${g}.${import.meta.env.PROD ? 'bin' : 'glb'}`), '');
     for (const o of [...gltf.scene.children]) {
       o.traverse((c) => {
         const m = c as THREE.Mesh;
@@ -109,7 +117,7 @@ export async function loadAssets(onProgress: (p: number) => void) {
         m.material = mat ?? mats.rust;
         if (name === 'fish') fishUV(m.geometry);
         m.castShadow = name !== 'glass' && name !== 'gun_glass' && !name.startsWith('em_');
-        m.receiveShadow = true;
+        m.receiveShadow = true; m.layers.set(BATCH);
       });
       o.position.set(0, 0, 0);
       models.set(o.name, o);

@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import { AudioSys } from './core/Audio';
-import { kelpUniforms, model, shared } from './core/Assets';
+import { kelpUniforms, mats, model, modelNames, shared } from './core/Assets';
 import { box, ColliderSet, Physics } from './core/Collision';
 import { Input } from './core/Input';
 import { clamp, damp, lerp, Rng } from './core/util';
 import { env } from './render/glsl';
 import { Pipeline } from './render/Pipeline';
+import { AutoRes } from './render/autores';
+import { Batcher } from './render/Batcher';
 import { Fauna } from './world/Fauna';
 import { SITES, type Site } from './world/layout';
 import { Ocean } from './world/Ocean';
@@ -14,7 +16,7 @@ import { Pickups } from './world/Pickups';
 import { Relays } from './world/Relays';
 import { eraseSave, SAVE, store, writeSave } from './core/saves';
 import { Sky } from './world/Sky';
-import { Terrain } from './world/Terrain';
+import { drowned, Terrain } from './world/Terrain';
 import { Combat, type Target } from './player/Combat';
 import { Player } from './player/Player';
 import { SLOTS, Weapons, WEAPONS, type WeaponId } from './player/Weapons';
@@ -27,6 +29,12 @@ import { Hud } from './ui/Hud';
 import { entries, Inventory, itemIcon, ITEMS, type ItemId, type Stock } from './items';
 import { contractHave, makeContract, newStats, newUpgrades, recipe, recipeCost, recipeTier, TIERS, type Contract } from './progress';
 
+/** Ce que coûte chaque niveau : échelle de rendu, densité de pixels maximale, anticrénelage, rayons sous-marins, halo, ombres, lampes. */
+const QUALITY = [
+  { scale: 0.7, ratio: 1, msaa: 0, rays: 0, bloom: 0.5, shadow: 1024, shadowEvery: 3, lamps: 2 },
+  { scale: 0.85, ratio: 1.25, msaa: 2, rays: 8, bloom: 0.5, shadow: 1024, shadowEvery: 2, lamps: 3 },
+  { scale: 1, ratio: 1.5, msaa: 4, rays: 11, bloom: 1, shadow: 2048, shadowEvery: 2, lamps: 4 },
+];
 export interface Interactable { pos: THREE.Vector3; r: number; label: () => string | null; use: () => void; /** Action secondaire, touche G. */ alt?: () => void; }
 type Mode = 'ocean' | 'dungeon';
 const OPTS = 'deepdrift.opts.v1';
@@ -88,7 +96,9 @@ export class Game {
   private muzzle = new THREE.PointLight(0x55ccff, 0, 12, 1.8);
   oceanLamps: Lamp[] = []; fade = 1; private fadeTo = 0; private onFade: (() => void) | null = null;
   private raidNight = -1; private day = 0; private saveT = 20; private beatT = 0; private strikeT = 8; private flashK = 0; private wildT = 6;
-  private frames = 0; private fpsT = 0; private entryPos = new THREE.Vector3(); private back = new THREE.Vector3();
+  /** Qualité choisie, qualité effective (baissée d'elle-même si la machine ne suit pas), compteur d'images affiché. */
+  level = 2; meter = false; auto = new AutoRes(); batch = new Batcher(new Set(Object.values(mats)));
+  private lampN = 4; private shadowEvery = 1; private tick = 0; private castAt = new THREE.Vector3(); private still = 0; private entryPos = new THREE.Vector3(); private back = new THREE.Vector3();
 
   constructor(canvas: HTMLCanvasElement, uiRoot: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
@@ -98,11 +108,11 @@ export class Game {
     this.pipe = new Pipeline(this.renderer);
     this.input = new Input(canvas);
     this.sky = new Sky(this.renderer);
-    this.scene.add(this.sky.dome, this.sky.sun, this.sky.sun.target, this.sky.hemi, this.world, this.torch, this.torch.target, this.muzzle);
+    this.scene.matrixWorldAutoUpdate = false; this.batch.group.name = 'lots'; this.scene.add(this.batch.group, this.sky.dome, this.sky.sun, this.sky.sun.target, this.sky.hemi, this.world, this.torch, this.torch.target, this.muzzle);
     this.torch.castShadow = true; this.torch.shadow.mapSize.set(1024, 1024); this.torch.shadow.camera.near = 0.3; this.torch.shadow.bias = -0.0006; this.torch.shadow.normalBias = 0.03;
     for (let i = 0; i < 4; i++) { const l = new THREE.PointLight(0xffffff, 0, 15, 1.7); this.pool.push({ l, lamp: null, k: 0 }); this.scene.add(l); }
     this.overlay.add(this.ocean.mesh, this.fx.points, this.fx.dust, this.fx.rain);
-    this.terrain = new Terrain(); this.world.add(this.terrain.group);
+    this.terrain = new Terrain(this.batch); this.world.add(this.terrain.group);
     this.phys.sets.push(this.terrain.colliders); this.phys.ground = (x, z) => this.terrain.height(x, z);
     this.fauna = new Fauna(this.terrain); this.world.add(this.fauna.group);
     this.ui = new Hud(this, uiRoot);
@@ -118,7 +128,7 @@ export class Game {
     this.oceanLamps.push({ pos: this.base.lampPos, phase: 0, kind: 'steady', color: new THREE.Color(1, 0.86, 0.66), power: 16 }, { pos: new THREE.Vector3(-6, 3.4, -2.6), phase: 2, kind: 'steady', color: new THREE.Color(1, 0.6, 0.25), power: 14 });
     this.inv.onAdd = (id, n) => this.ui.toast(`+${n} ${ITEMS[id].name}`, '', itemIcon(id));
     this.input.onUnlock = () => { if (!this.paused && !this.ui.blocking && this.player.alive) this.pause(); };
-    const o = store.get(OPTS); if (o) { this.quality = o.q ?? 2; this.volume = o.v ?? 0.7; this.player.sens = o.s ?? 0.0021; }
+    const o = store.get(OPTS); if (o) { this.quality = o.q ?? 2; this.volume = o.v ?? 0.7; this.meter = !!o.f; this.player.sens = o.s ?? 0.0021; }
     this.startStock(); this.load(); this.fillContracts();
     while (this.goal < GOALS.length && GOALS[this.goal].done(this)) this.goal++;
     this.player.teleport(this.base.spawnPoint, -2.2); this.player.hp = this.player.maxHp; this.place(); this.player.o2 = this.player.maxO2;
@@ -177,7 +187,7 @@ export class Game {
     this.dungeon = new Dungeon(this, s, this.sites[s.id]);
     this.phys.sets = [this.dungeon.cols]; this.phys.ground = () => -Infinity;
     this.player.teleport(this.dungeon.spawn, 0); this.player.o2 = this.player.maxO2;
-    this.sky.sun.intensity = 0; this.sky.sun.shadow.autoUpdate = false; this.torchOn = true;
+    this.sky.sun.intensity = 0; this.torchOn = true;
     env.uAbsorb.value.set(...this.dungeon.style.absorb); env.uScatter.value.setRGB(...this.dungeon.style.scatter);
     for (const p of this.pool) p.lamp = null;
     this.ui.toast(s.name);
@@ -189,7 +199,7 @@ export class Game {
     this.combat.reset(); this.pickups.clearDungeon(); this.dungeon.dispose(); this.dungeon = null; this.clearDungeonTargets();
     this.siteThreat = null; this.mode = 'ocean'; this.phys.sets = this.worldSets; this.phys.ground = this.worldGround;
     this.world.visible = this.base.group.visible = this.sky.dome.visible = this.ocean.mesh.visible = true; this.boat.setVisible(true);
-    this.sky.sun.shadow.autoUpdate = true; env.uAbsorb.value.set(...ABSORB);
+    env.uAbsorb.value.set(...ABSORB);
     for (const p of this.pool) p.lamp = null;
     const p = this.entryPos.clone();
     if (surface) { const b = this.boat.pos; if (Math.hypot(b.x - this.back.x, b.z - this.back.z) < 90) this.boat.set.toWorld(new THREE.Vector3(0.7, 0.6, 1.2), p); else p.y = -2; }
@@ -274,11 +284,40 @@ export class Game {
   goalText() { return this.goal < GOALS.length ? GOALS[this.goal].text : 'L’océan est rallumé. Replongez dans les ruines corrompues, complétez le réseau de relais, poussez la maîtrise'; }
 
   // ------------------------------------------------------------------ réglages & sauvegarde
-  setQuality(q: number) { this.quality = q; this.pipe.scale = [0.62, 0.85, 1][q]; this.pipe.rays = q > 0; this.resize(); this.saveOpts(); }
+  setQuality(q: number, keep = true) {
+    const Q = QUALITY[(this.level = q)]; if (keep) { this.quality = q; this.saveOpts(); }
+    this.pipe.configure(Q.msaa, Q.rays, Q.bloom); this.auto.reset(); this.lampN = Q.lamps; this.shadowEvery = Q.shadowEvery;
+    for (const [l, n] of [[this.sky.sun, Q.shadow], [this.torch, Q.shadow / 2]] as const) if (l.shadow.mapSize.x !== n) { l.shadow.mapSize.set(n, n); l.shadow.map?.dispose(); l.shadow.map = null; l.shadow.needsUpdate = true; }
+    this.pool.forEach((p, i) => (p.l.visible = i < Q.lamps)); this.resize();
+  }
+  /** Dessine une fois, en tout petit, chaque modèle et chaque matériau : la carte graphique prépare tout pendant le chargement et non en pleine partie. */
+  async warm() {
+    const G = new THREE.Group(), done = new Set<THREE.Material>(), at = this.cam.position.clone().add(this.cam.getWorldDirection(new THREE.Vector3()).multiplyScalar(3)), M = new THREE.Matrix4().makeScale(1e-3, 1e-3, 1e-3).setPosition(at);
+    const put = (o: THREE.Mesh) => { o.frustumCulled = false; o.castShadow = o.receiveShadow = true; G.add(o); };
+    for (const n of modelNames()) model(n).traverse((c) => {
+      const m = c as THREE.Mesh, a = m.material as THREE.Material; if (!m.isMesh) return;
+      const im = new THREE.InstancedMesh(m.geometry, a, 1); im.setMatrixAt(0, M); put(im);
+      // hors lots : seuls les objets à matériau propre (lampes, portes, coque) et les armes
+      if (!done.has(a) && (n === 'door_leaf' || n === 'drone_body' || n === 'relay_light' || n === 'boat')) { done.add(a); const s = new THREE.Mesh(m.geometry, a); s.scale.setScalar(1e-3); s.position.copy(at); put(s); }
+    });
+    // effets créés en cours de partie : tirs, plan de construction, bouclier, faisceau, pastille de recette
+    const plane = new THREE.PlaneGeometry(1e-3, 1e-3).translate(at.x, at.y, at.z), basic = { transparent: true, depthWrite: false };
+    for (const m of [new THREE.MeshBasicMaterial(), new THREE.MeshBasicMaterial(basic), new THREE.MeshBasicMaterial({ ...basic, side: THREE.DoubleSide, blending: THREE.AdditiveBlending })]) put(new THREE.Mesh(plane, m));
+    const badge = new THREE.Sprite(new THREE.SpriteMaterial({ map: shared.icons, ...basic })); badge.scale.setScalar(1e-3); badge.position.copy(at); badge.frustumCulled = false; G.add(badge);
+    const W = this.weapons, ws = W.scene.visible, hid: THREE.Object3D[] = [], mode = this.pipe.mode; this.scene.add(G); W.scene.visible = true; W.scene.environment = this.scene.environment;
+    W.scene.traverse((o) => { if (!o.visible) { hid.push(o); o.visible = true; } }); this.fx.dust.visible = this.fx.rain.visible = true;
+    const cull: THREE.Object3D[] = []; this.scene.traverse((o) => { if (o.frustumCulled) { cull.push(o); o.frustumCulled = false; } }); // ce qui est derrière la caméra compte aussi
+    this.torch.shadow.needsUpdate = true; this.pipe.setSize(64, 36);
+    this.scene.updateMatrixWorld(); await Promise.all([this.pipe.compile(this.scene, this.cam), this.pipe.compile(this.overlay, this.cam), this.pipe.compile(W.scene, W.cam)]);
+    for (const m of [1, 0]) { this.pipe.mode = m; this.tick = 0; this.render(0.016); }
+    for (const o of cull) o.frustumCulled = true; for (const o of hid) o.visible = false; W.scene.visible = ws; this.pipe.mode = mode; this.tick = 0;
+    G.traverse((o) => { const i = o as THREE.InstancedMesh; if (i.isInstancedMesh) i.dispose(); }); G.removeFromParent(); this.resize();
+  }
+  setMeter(on: boolean) { this.meter = on; this.saveOpts(); }
   setVolume(v: number) { this.volume = v; this.audio.setVolume(v); this.saveOpts(); }
-  private saveOpts() { store.set(OPTS, { q: this.quality, v: this.volume, s: this.player?.sens }); }
+  private saveOpts() { store.set(OPTS, { q: this.quality, v: this.volume, s: this.player?.sens, f: this.meter }); }
   resize() {
-    const w = innerWidth, h = innerHeight, pr = Math.min(devicePixelRatio, 1.5);
+    const w = innerWidth, h = innerHeight, Q = QUALITY[this.level], pr = Math.min(devicePixelRatio, Q.ratio); this.pipe.scale = Q.scale * this.auto.scale; this.still = 0;
     this.renderer.setPixelRatio(pr); this.renderer.setSize(w, h, false); this.pipe.setSize(w * pr, h * pr);
     this.cam.aspect = this.weapons.cam.aspect = w / h; this.cam.updateProjectionMatrix(); this.weapons.cam.updateProjectionMatrix();
     this.fx.dustU.uPx.value = (h * pr * this.pipe.scale) / (2 * Math.tan((this.cam.fov * Math.PI) / 360));
@@ -436,7 +475,7 @@ export class Game {
     const wet = d ? d.style.flooded : under;
     this.fx.dustU.uA.value = wet ? 0.5 : d ? 0.12 : 0; this.fx.dustU.uCol.value.setRGB(...((wet ? [0.55, 0.85, 0.9] : [0.6, 0.55, 0.48]) as [number, number, number])).multiplyScalar(d ? 0.35 : Math.exp(-depth * 0.03) * (0.15 + S.day * 0.6));
     this.fx.rainU.uA.value = !d && !under ? S.storm * (0.25 + S.day * 0.75) : 0;
-    this.terrain.update(this.cam.position, under); if (!d) this.fauna.update(this.time, this.cam.position);
+    this.terrain.update(this.cam.position, under); if (!d) this.fauna.update(this.time, this.cam, under);
     if (!d) S.updateEnvironment(this.scene, dt);
     a.muffle(wet); a.loop('sea', !d && !under ? 0.14 + S.storm * 0.16 : 0); a.loop('wind', !d && !under ? 0.02 + S.storm * 0.16 : 0); a.loop('rain', !d && !under ? S.storm * 0.09 : 0); a.loop('deep', wet || d ? 0.32 : 0); a.loop('hum', d ? 0.05 : 0, 52 + Math.sin(this.time * 0.4) * 3);
     if ((p.o2 < 15 && under) || p.hp < 25) { if ((this.beatT -= dt) < 0 && p.alive) { this.beatT = 0.85; a.play('beat'); } }
@@ -444,16 +483,26 @@ export class Game {
   /** Quatre lumières ponctuelles réelles, réattribuées en fondu aux lampes les plus proches. */
   private updateLights(dt: number) {
     const c = this.cam.position, list = this.dungeon ? this.dungeon.lamps : this.oceanLamps;
-    const near = list.filter((l) => l.power > 0).map((l) => ({ l, d: l.pos.distanceTo(c) / Math.sqrt(l.power) })).sort((a, b) => a.d - b.d).slice(0, 4).map((x) => x.l);
+    const near = list.filter((l) => l.power > 0 && (!this.dungeon || this.dungeon.sees(l.pos, 0))).map((l) => ({ l, d: l.pos.distanceTo(c) / Math.sqrt(l.power) })).sort((a, b) => a.d - b.d).slice(0, this.lampN).map((x) => x.l);
     const free = near.filter((l) => !this.pool.some((p) => p.lamp === l));
     for (const p of this.pool) {
+      if (!p.l.visible) { p.lamp = null; continue; }
       const keep = p.lamp && near.includes(p.lamp);
       p.k += ((keep ? 1 : 0) - p.k) * damp(keep ? 6 : 14, dt);
       if (!keep && p.k < 0.03) { p.lamp = free.shift() ?? null; if (p.lamp) { p.l.position.copy(p.lamp.pos); } }
       if (p.lamp) { p.l.color.copy(p.lamp.color); p.l.intensity = p.k * (this.dungeon ? this.dungeon.glow(p.lamp, this.time) : p.lamp.power * (p.lamp.pos.y > 0 ? clamp(1.1 - this.sky.day, 0.1, 1) : 1)); } else p.l.intensity = 0;
     }
   }
-  render(dt: number) { this.pipe.render(this.scene, this.cam, this.dungeon ? null : this.ocean, this.overlay, this.weapons.scene, this.weapons.cam, dt); }
+  render(dt: number) {
+    const S = this.sky.sun, d = this.dungeon;
+    // ombre du soleil : une image sur deux ou trois suffit, aucune quand il n'éclaire plus
+    S.shadow.autoUpdate = false; const cast = !d && S.intensity > 0.015 && (this.tick++ % this.shadowEvery === 0 || this.castAt.distanceToSquared(S.target.position) > 1); if (cast) { S.shadow.needsUpdate = true; this.castAt.copy(S.target.position); }
+    this.sky.dome.visible = this.pipe.mode === 0; // sous l'eau, le ciel n'est vu qu'à travers la surface
+    this.scene.updateMatrixWorld(); this.batch.update(this.scene, this.cam, cast, d ? this.closed : this.drowned);
+    this.pipe.render(this.scene, this.cam, this.dungeon ? null : this.ocean, this.overlay, this.weapons.scene, this.weapons.cam, dt);
+  }
+  private closed = (s: THREE.Sphere) => !this.dungeon!.sees(s.center);
+  private drowned = (s: THREE.Sphere) => drowned(this.cam.position, this.pipe.mode === 1, s.center.distanceTo(this.cam.position) - s.radius, s.center.y + s.radius);
   /** Caméra de menu : lent travelling autour de la plateforme. */
   idle(dt: number) {
     dt = Math.min(dt, 0.034);
@@ -465,14 +514,19 @@ export class Game {
     this.pipe.mode = 0; this.pipe.fx.uExp.value = lerp(1.75, 0.92, this.sky.day); this.scene.environmentIntensity = 0.75; this.updateLights(dt);
     this.weapons.scene.visible = false; this.input.endFrame();
   }
-  frame(dt: number) {
+  /** `real` : durée réelle de l'image, `dt` étant plafonné pour la simulation. */
+  frame(dt: number, real = dt) {
     if (this.paused && this.ui.filming) return;
     if (this.paused) { if (this.time === 0 || this.menuCam) { this.menuCam = true; this.idle(dt); } }
     else { this.menuCam = false; this.weapons.scene.visible = true; if (this.ui.blocking) { if (this.input.hit('Tab') || this.input.hit('Escape')) { this.ui.closeInventory(); this.input.pressed.clear(); } } this.update(dt); }
+    // en pause, l'image est fixe : inutile de la recalculer
+    if (this.paused && !this.menuCam) { if (this.still++ > 3) return; } else this.still = 0;
     this.render(dt);
-    // résolution dynamique : on descend si le GPU ne suit pas
-    this.frames++; this.fpsT += dt;
-    if (this.fpsT > 4) { const f = this.frames / this.fpsT; if (this.autoRes && f < 32 && this.pipe.scale > 0.5) { this.pipe.scale -= 0.12; this.resize(); } this.frames = 0; this.fpsT = 0; }
+    this.ui.meter(real, this.meter, this.pipe.scale);
+    if (this.autoRes) {
+      if (this.auto.frame(real) !== null) this.resize();
+      if (this.auto.struggling && this.level > 0) { this.setQuality(this.level - 1, false); this.ui.toast(`Qualité abaissée pour rester fluide (${['basse', 'moyenne'][this.level]})`); }
+    }
   }
   autoRes = true; private menuCam = true;
   registerBoth() { this.addToBoth(this.player.target); }

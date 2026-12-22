@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { maps, instanced } from '../core/Assets';
 import { clamp, fbm2, lerp, noise2, Rng, smooth } from '../core/util';
 import { ISLES, SITES } from './layout';
+import type { Batcher } from '../render/Batcher';
 import { box, ColliderSet } from '../core/Collision';
 
 const SIZE = 1100, N = 330, CELL = SIZE / N, V = N + 1;
@@ -27,24 +28,30 @@ export function heightFn(x: number, z: number) {
   return h;
 }
 
+/** L'eau absorbe tout au-delà d'une certaine épaisseur traversée : inutile de dessiner ce qui se trouve derrière. */
+export function drowned(cam: THREE.Vector3, under: boolean, dist: number, top: number) {
+  if (under) return dist > 150;
+  return top < -2 && (dist * -top) / (Math.max(cam.y, 0.2) - top) > 90;
+}
+
 export class Terrain {
   group = new THREE.Group();
   colliders = new ColliderSet();
   private h = new Float32Array(V * V);
-  private chunks: { g: THREE.Group; x: number; z: number }[] = [];
+  private chunks: { g: THREE.Object3D; x: number; z: number; r: number; top: number }[] = [];
 
-  constructor() {
-    const pos = new Float32Array(V * V * 3), uv = new Float32Array(V * V * 2), idx: number[] = [];
+  constructor(batch: Batcher) {
+    const pos = new Float32Array(V * V * 3), uv = new Float32Array(V * V * 2);
     for (let j = 0; j < V; j++) for (let i = 0; i < V; i++) {
       const k = j * V + i, x = i * CELL - SIZE / 2, z = j * CELL - SIZE / 2, y = heightFn(x, z);
       this.h[k] = y;
       pos.set([x, y, z], k * 3); uv.set([x / 5, z / 5], k * 2);
-      if (i < N && j < N) idx.push(k, k + V, k + 1, k + 1, k + V, k + V + 1);
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-    g.setIndex(idx);
+    const quads = (i0: number, i1: number, j0: number, j1: number) => { const idx: number[] = []; for (let j = j0; j < j1; j++) for (let i = i0; i < i1; i++) { const k = j * V + i; idx.push(k, k + V, k + 1, k + 1, k + V, k + V + 1); } return idx; };
+    g.setIndex(quads(0, N, 0, N));
     g.computeVertexNormals();
     const m = new THREE.MeshStandardMaterial({ map: maps.sand.map, normalMap: maps.sand.normalMap, roughness: 0.92, metalness: 0 });
     m.onBeforeCompile = (s) => {
@@ -69,10 +76,17 @@ export class Terrain {
           mapN.xy *= mix(.8, 1.5, rockK);
           normal = normalize(tbn * mapN);`);
     };
-    const mesh = new THREE.Mesh(g, m);
-    mesh.receiveShadow = true;
-    this.group.add(mesh);
-    this.decorate();
+    // dalles de 100 m : hors champ ou noyées dans l'eau, elles ne coûtent rien
+    const C = 30, v = new THREE.Vector3();
+    for (let j = 0; j < N; j += C) for (let i = 0; i < N; i += C) {
+      const c = new THREE.BufferGeometry(), idx = quads(i, i + C, j, j + C), b = new THREE.Box3();
+      for (const n of ['position', 'normal', 'uv']) c.setAttribute(n, g.attributes[n]);
+      c.setIndex(idx); for (const k of idx) b.expandByPoint(v.fromBufferAttribute(g.attributes.position, k));
+      c.boundingBox = b; c.boundingSphere = b.getBoundingSphere(new THREE.Sphere());
+      const mesh = new THREE.Mesh(c, m); mesh.receiveShadow = true; mesh.renderOrder = 1; this.group.add(mesh); // après les objets qui le cachent
+      this.chunks.push({ g: mesh, x: (b.min.x + b.max.x) / 2, z: (b.min.z + b.max.z) / 2, r: (C * CELL) / Math.SQRT2, top: b.max.y });
+    }
+    this.decorate(batch);
   }
 
   height(x: number, z: number) {
@@ -82,15 +96,11 @@ export class Terrain {
     return u + v < 1 ? a + (b - a) * u + (c - a) * v : d + (c - d) * (1 - u) + (b - d) * (1 - v);
   }
 
-  private decorate() {
-    const rng = new Rng(4242), S = 90;
-    const bins = new Map<string, Record<string, THREE.Matrix4[]>>();
+  private decorate(batch: Batcher) {
+    const rng = new Rng(4242), set: Record<string, THREE.Matrix4[]> = {};
     const put = (name: string, x: number, z: number, s: number, dy = 0, tilt = 0) => {
-      const key = `${Math.floor(x / S)},${Math.floor(z / S)}`;
-      if (!bins.has(key)) bins.set(key, {});
-      const b = bins.get(key)!, y = this.height(x, z) + dy;
-      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(rng.range(-tilt, tilt), rng.range(0, 6.28), rng.range(-tilt, tilt)));
-      (b[name] ??= []).push(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(s, s * rng.range(0.8, 1.2), s)));
+      const y = this.height(x, z) + dy, q = new THREE.Quaternion().setFromEuler(new THREE.Euler(rng.range(-tilt, tilt), rng.range(0, 6.28), rng.range(-tilt, tilt)));
+      (set[name] ??= []).push(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(s, s * rng.range(0.8, 1.2), s)));
     };
     const free = (x: number, z: number, m = 0) => SITES.every((s) => Math.hypot(x - s.x, z - s.z) > s.flat * 0.8 + m) && Math.hypot(x, z) > 6;
     for (let i = 0; i < 520; i++) {
@@ -116,15 +126,9 @@ export class Terrain {
       const a = rng.range(0, 6.28), r = rng.range(0, isl.r * 0.6), x = isl.x + Math.cos(a) * r, z = isl.z + Math.sin(a) * r, y = this.height(x, z);
       if (y > 1.3) { put('palm', x, z, rng.range(0.8, 1.35), 0, 0.08); this.colliders.boxes.push(box(x, y + 1.5, z, 0.5, 3, 0.5)); }
     }
-    for (const [key, set] of bins) {
-      const [i, j] = key.split(',').map(Number), g = new THREE.Group();
-      for (const n in set) g.add(instanced(n, set[n], { cast: n !== 'kelp' }));
-      this.chunks.push({ g, x: (i + 0.5) * S, z: (j + 0.5) * S });
-      this.group.add(g);
-    }
+    for (const n in set) { const cast = n !== 'kelp', g = instanced(n, set[n], { cast }); this.group.add(g); batch.scatter(g, set[n], cast); }
   }
   update(cam: THREE.Vector3, under: boolean) {
-    const D = under ? 150 : 330;
-    for (const c of this.chunks) c.g.visible = Math.hypot(c.x - cam.x, c.z - cam.z) < D;
+    for (const c of this.chunks) { const d = Math.max(0, Math.hypot(c.x - cam.x, c.z - cam.z) - c.r); c.g.visible = !drowned(cam, under, d, c.top); }
   }
 }

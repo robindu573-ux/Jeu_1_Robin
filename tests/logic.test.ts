@@ -1,3 +1,4 @@
+import { AutoRes } from '../src/render/autores';
 import { describe, expect, it } from 'vitest';
 import { BEACON, Factory, makings, type MachineType, type Dir } from '../src/base/factory';
 import { bfs, DIR4, generate } from '../src/dungeon/generate';
@@ -151,4 +152,14 @@ describe('physique', () => {
     const p = s.toWorld(new Vector3(0, -0.01, -2.4), new Vector3()), r = ph.resolve(p, new Vector3(0, -1, 0), 0.35, 1.75, 0.45);
     expect(r.grounded).toBe(s); expect(s.toLocal(p, new Vector3()).z).toBeCloseTo(-2.15, 4);
   });
+});
+
+describe('résolution automatique', () => {
+  /** Carte graphique simulée : la durée d'une image croît avec le nombre de pixels. */
+  const play = (a: AutoRes, seconds: number, ms: (scale: number) => number) => { let max = 0; for (let t = 0; t < seconds; ) { const dt = Math.max(1000 / 60, ms(a.scale)) / 1000; const s = a.frame(dt); if (s !== null) max++; t += dt; } return max; };
+  it('ne touche à rien quand tout va bien, même avec un à-coup', () => { const a = new AutoRes(); expect(play(a, 30, () => 10)).toBe(0); a.frame(0.1); play(a, 5, () => 10); expect(a.scale).toBe(1); });
+  it('trouve une échelle fluide sans osciller', () => { const a = new AutoRes(); play(a, 20, (s) => 30 * s * s); expect(a.scale).toBeLessThan(0.86); expect(30 * a.scale ** 2).toBeLessThan(21); expect(play(a, 60, (s) => 30 * s * s)).toBeLessThan(5); });
+  it('remonte quand la scène s’allège', () => { const a = new AutoRes(); play(a, 20, (s) => 40 * s * s); play(a, 200, () => 8); expect(a.scale).toBeCloseTo(1, 1); });
+  it('rend la netteté si la résolution n’y change rien', () => { const a = new AutoRes(); play(a, 12, () => 33); expect(a.scale).toBe(1); });
+  it('signale une machine dépassée', () => { const a = new AutoRes(); play(a, 20, (s) => 120 * s * s); expect(a.struggling).toBe(true); });
 });

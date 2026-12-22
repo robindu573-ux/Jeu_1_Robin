@@ -218,6 +218,24 @@ scenarios.fichier = async (p) => { // version ordinateur : la partie suit dans u
 };
 scenarios.rendu = async (p) => { await p.evaluate(() => { start(); step(0.5); g.render(0.016); g.player.teleport(new V(16, -8, 14)); step(0.3); g.render(0.016); }); return 'ok'; };
 
+scenarios.fluidite = async (p) => { // budgets d'affichage et aucun shader compilé en pleine partie
+  await p.goto(p.url().replace('?test', '?test&warm')); await p.waitForFunction('window.game', null, { timeout: 60000 }); await p.evaluate(helpers);
+  return p.evaluate(async () => {
+    start(); const R = g.renderer, I2 = R.info, P = g.player, B = g.base; P.invul = true; g.tier = 9; g.sky.hour = 10; I2.autoReset = false; const out = {};
+    const known = new Set(I2.programs.map((q) => q.cacheKey)), draw = (n, max) => { step(0.2); g.render(0.016); I2.reset(); g.castAt.set(1e3, 0, 0); g.render(0.016); out[n] = I2.render.calls; ok(I2.render.calls < max, `${n} : ${I2.render.calls} dessins`); const late = I2.programs.filter((q) => !known.has(q.cacheKey)).length; ok(!late, `${n} : ${late} shaders compilés en jeu`); };
+    for (let x = -5; x < 9; x++) for (let z = -9; z < 4; z++) if (!B.tiles.has(x + ',' + z)) B.addTile(x, z);
+    const T = ['smelter', 'assembler', 'storage', 'conveyor', 'sorter', 'accu', 'bio', 'charger', 'hub', 'collector', 'drill', 'farm', 'repair', 'lamp', 'railgun', 'turret', 'tesla', 'fusion', 'shield', 'generator', 'solar', 'wind']; let k = 0;
+    for (let z = -9; z < 3; z++) for (let x = -1; x < 9; x++) if ((x + z) % 2 === 0) B.add(T[k++ % T.length], x, z, 2);
+    P.teleport(new V(-6, 1.2, 5), -0.9); draw('base', 460); for (const e of ['drone', 'crawler', 'warden', 'voltdrone']) g.spawn(e, new V(-2, 4, 2), null); g.sky.hour = 23; draw('nuit', 620);
+    g.sky.hour = 10; P.yaw = -0.9; P.pitch = -0.4; tap('KeyB'); ok(B.building, 'mode construction'); step(0.2); draw('chantier', 560); tap('KeyB'); g.weapons.owned.add('plasma'); g.weapons.select('plasma'); g.inv.add('cell', 50); step(0.8); g.input.buttons = 1; step(0.3); g.input.buttons = 0; g.fx.explosion(new V(0, 3, 0), false); draw('tir', 560);
+    P.teleport(new V(30, -9, 20), 0.8); draw('eau', 560);
+    const { SITES } = await import('/src/world/layout.ts'); g.loadDungeon(SITES.find((s) => s.id === 'bunker'), new V(0, 1, 0)); step(0.3); draw('ruine', 260);
+    // les salles closes sont masquées, puis apparaissent quand la porte s'ouvre
+    const d = g.dungeon, n = d.seen.size, floor = () => d.decor.reduce((s, q) => s + q.ims[0].count, 0), f = floor(); ok(n === 1, 'une seule salle : ' + n); d.doors.find((q) => q.ends.includes(d.roomAt(P.pos))).want = true; step(0.2); ok(d.seen.size > 1 && floor() > f, 'porte ouverte, salle suivante dessinée'); draw('porte', 300);
+    g.exitDungeon(); for (const q of [0, 1, 2]) { g.setQuality(q); step(0.1); g.render(0.016); } ok(R.getContext().getError() === 0, 'erreur WebGL'); return out;
+  });
+};
+
 const want = process.argv.slice(2), names = want.length ? want : Object.keys(scenarios);
 const srv = await createServer({ server: { port: 0 }, logLevel: 'error' }); await srv.listen();
 const url = `http://localhost:${srv.httpServer.address().port}/?test`;

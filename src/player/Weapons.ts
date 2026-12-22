@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { BATCH } from '../render/Batcher';
 import type { Game } from '../Game';
 import { assembly, model, ownMaterial } from '../core/Assets';
 import { ITEMS } from '../items';
@@ -44,7 +45,7 @@ export class Weapons {
     this.scene.add(this.light, this.hemi, this.torch, this.flash, this.rig);
     this.light.position.set(1, 2, 1);
     this.torch.position.set(0.1, 0.25, 0.1);
-    this.cam.rotation.order = 'YXZ';
+    this.cam.rotation.order = 'YXZ'; this.cam.layers.enable(BATCH);
     const mk = (gun: string, grip: [number, number, number], tilt: number, lp: [number, number, number], lr: [number, number, number], mag?: string, mp?: [number, number, number]) => {
       const g = new THREE.Group();
       g.add(model(gun));

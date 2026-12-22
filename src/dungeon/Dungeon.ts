@@ -25,7 +25,7 @@ const VARIANT: Record<string, Partial<Style> & { bossName?: string }> = {
   volta: { lamp: new THREE.Color(1, 0.72, 0.1), safe: new THREE.Color(0.5, 0.85, 1), scatter: [0.024, 0.02, 0.01], foes: { voltdrone: 4, warden: 2, crawler: 2 }, boss: 'tempest' },
   ark: { lamp: new THREE.Color(0.25, 0.45, 1), safe: new THREE.Color(1, 0.85, 0.5), scatter: [0.006, 0.012, 0.036], foes: { eel: 4, stalker: 2, voltdrone: 1 }, boss: 'empress' },
 };
-interface DoorObj { a: Door; leaf: THREE.Object3D; col: Box; open: number; want: boolean; locked: boolean; mat: THREE.MeshStandardMaterial; pos: THREE.Vector3; link: string; }
+interface DoorObj { a: Door; leaf: THREE.Object3D; col: Box; open: number; want: boolean; locked: boolean; mat: THREE.MeshStandardMaterial; pos: THREE.Vector3; link: string; ends: [number, number]; }
 export interface Lamp { pos: THREE.Vector3; phase: number; kind: 'alarm' | 'steady' | 'bio' | 'core'; color: THREE.Color; power: number; }
 /** État conservé d'une visite à l'autre. */
 export interface SiteState { looted: Set<string>; key: boolean; cleared: boolean; /** Corruption : 0 à la première visite, +1 à chaque retour après victoire. */ level: number; /** Déjà sécurisé au moins une fois. */ won: boolean; }
@@ -42,15 +42,15 @@ export class Dungeon implements Nav {
   constructor(private g: Game, public site: Site, public state: SiteState) {
     this.plan = generate(site.seed + state.level * 1013, site.rooms);
     const st = (this.style = { ...STYLES[site.theme], ...VARIANT[site.id] }), P = st.prefix;
-    const m: Record<string, THREE.Matrix4[]> = {};
-    const put = (n: string, x: number, y: number, z: number, ry = 0, s: number | [number, number, number] = 1) => (m[n] ??= []).push(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, ry, 0)), typeof s === 'number' ? new THREE.Vector3(s, s, s) : new THREE.Vector3(...s)));
+    const m: Record<string, THREE.Matrix4[]> = {}, at: Record<string, number[]> = {}; let room = 0;
+    const put = (n: string, x: number, y: number, z: number, ry = 0, s: number | [number, number, number] = 1) => { (m[n] ??= []).push(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, ry, 0)), typeof s === 'number' ? new THREE.Vector3(s, s, s) : new THREE.Vector3(...s))); (at[n] ??= []).push(room); };
     this.lampMat = (mats.em_lamp as THREE.MeshStandardMaterial).clone();
     this.lampMat.emissive.copy(state.cleared ? st.safe : st.lamp);
     const B = this.cols.boxes, doorKeys = new Set<string>();
     for (const r of this.plan.rooms) for (const c of r.cells) this.cell.set(c.join(), r.id);
 
     for (const r of this.plan.rooms) {
-      const rng = new Rng(r.seed);
+      const rng = new Rng(r.seed); room = r.id;
       for (const [cx, cz] of r.cells) {
         const X = cx * CELL, Z = cz * CELL;
         for (const i of [-4, 0, 4]) for (const j of [-4, 0, 4]) { put(P + '_floor', X + i, 0, Z + j); put(P + '_ceil', X + i, H, Z + j, rng.int(2) * Math.PI); }
@@ -89,7 +89,11 @@ export class Dungeon implements Nav {
     this.lamps.push({ pos: new THREE.Vector3(cx, 2.6, cz), phase: 0, kind: 'core', color: new THREE.Color(0.35, 0.7, 1), power: 60 });
     this.inter.push({ pos: this.corePos, r: 3.6, label: () => (this.state.cleared ? 'Remonter à la surface' : !this.bossEnemy?.alive ? 'Sécuriser le réacteur' : null), use: () => { if (this.state.cleared) g.leaveDungeon(true); else g.secure(this); } });
 
-    for (const n in m) this.group.add(instanced(n, m[n], { cast: !n.endsWith('_ceil') && !n.endsWith('_floor'), override: { em_lamp: this.lampMat } }));
+    for (const n in m) {
+      const q = instanced(n, m[n], { cast: !n.endsWith('_ceil') && !n.endsWith('_floor'), override: { em_lamp: this.lampMat } }); this.group.add(q);
+      this.decor.push({ ims: q.children as THREE.InstancedMesh[], m: m[n], at: at[n] });
+    }
+    this.look(this.spawn);
     g.scene.add(this.group);
     g.interactables.push(...this.inter);
   }
@@ -100,7 +104,7 @@ export class Dungeon implements Nav {
     this.group.add(leaf);
     const col = box(x, 1.6, z, alongX ? 0.24 : 2.5, 3.2, alongX ? 2.5 : 0.24);
     this.cols.boxes.push(col);
-    const d: DoorObj = { a, leaf, col, open: 0, want: this.state.cleared, locked, mat, pos: new THREE.Vector3(x, 1.4, z), link };
+    const d: DoorObj = { a, leaf, col, open: 0, want: this.state.cleared, locked, mat, pos: new THREE.Vector3(x, 1.4, z), link, ends: [r.id, a.to] };
     if (locked) mat.emissive.set(0xff2a14);
     this.doors.push(d);
     this.inter.push({
@@ -208,6 +212,24 @@ export class Dungeon implements Nav {
   }
   private anim: ((dt: number) => void)[] = [];
 
+  private decor: { ims: THREE.InstancedMesh[]; m: THREE.Matrix4[]; at: number[] }[] = [];
+  /** Salles visibles : celle du joueur et toutes celles reliées par des portes ouvertes. */
+  private seen = new Set<number>(); private seenKey = '';
+  private look(p: THREE.Vector3) {
+    const r = this.roomAt(p); if (r < 0) return;
+    const s = new Set([r]), todo = [r];
+    while (todo.length) { const a = todo.pop()!; for (const d of this.doors) if (d.open > 0.005) { const [x, y] = d.ends, b = x === a ? y : y === a ? x : -1; if (b >= 0 && !s.has(b)) { s.add(b); todo.push(b); } } }
+    const key = [...s].sort((a, b) => a - b).join(); if (key === this.seenKey) return;
+    this.seenKey = key; this.seen = s;
+    for (const d of this.decor) {
+      let n = 0; for (let i = 0; i < d.m.length; i++) if (s.has(d.at[i])) { for (const im of d.ims) im.setMatrixAt(n, d.m[i]); n++; }
+      for (const im of d.ims) { im.count = n; im.visible = n > 0; im.instanceMatrix.needsUpdate = true; }
+    }
+  }
+  private near(x: number, z: number) { const r = this.cell.get(`${Math.round(x / CELL)},${Math.round(z / CELL)}`); return r === undefined || this.seen.has(r); }
+  /** Faux si l'objet se trouve dans une salle close (marge d'un mètre pour ce qui est dans l'embrasure). */
+  sees(p: THREE.Vector3, m = 1) { return this.near(p.x, p.z) || (m > 0 && (this.near(p.x - m, p.z) || this.near(p.x + m, p.z) || this.near(p.x, p.z - m) || this.near(p.x, p.z + m))); }
+
   roomAt(p: THREE.Vector3) { return this.cell.get(`${Math.round(p.x / CELL)},${Math.round(p.z / CELL)}`) ?? -1; }
   private door(a: number, b: number) { return this.doors.find((d) => d.link === (a < b ? `${a}-${b}` : `${b}-${a}`)); }
   /** Prochaine porte à franchir sur le plus court chemin. */
@@ -239,6 +261,7 @@ export class Dungeon implements Nav {
       if (o === d.open) continue;
       d.leaf.position.y = d.open * d.open * (3 - 2 * d.open) * 3.12; d.col.off = d.open > 0.55;
     }
+    this.look(p.pos);
     for (const f of this.anim) f(dt);
     const t = g.time;
     if (!this.state.cleared) this.lampMat.emissiveIntensity = 1 + 7 * Math.max(0, Math.sin(t * 3.2));

@@ -42,6 +42,7 @@ export class Hud {
       <div class="helm" data-e="helm"><span><b data-e="kn"></b> nœuds</span><span>Fond <b data-e="fond"></b> m</span><span><kbd>V</kbd> sonar</span><span><kbd>E</kbd> quitter la barre</span></div>
       <div class="buildbar" data-e="build"></div>
     </div>
+    <div class="fps" data-e="fps"></div>
     <div class="panel" data-e="inv"></div>
     <video class="film" data-e="film" muted playsinline loop preload="none" aria-hidden="true"></video>
     <div class="panel menu" data-e="menu"></div>
@@ -274,7 +275,7 @@ export class Hud {
     }[kind];
     m.innerHTML = `<div><h1>${T[0]}</h1><p class="sub">${T[1]}${matchMedia('(pointer: coarse)').matches ? '<br><br>Ce jeu se joue au clavier et à la souris, sur ordinateur.' : ''}</p><div class="b"><button class="main" data-go>${{ start: g.hasSave ? 'Continuer' : 'Prendre la mer', pause: 'Reprendre', dead: 'Se réveiller à la base', end: 'Continuer', light: 'Continuer' }[kind]}</button>${kind === 'start' ? (g.hasSave ? '<button data-new>Nouvelle partie</button>' : '') + '<button data-move>Transférer ma partie</button>' : '<button data-quit>Sauvegarder et retourner au menu</button>'}${kind === 'pause' ? '<button data-save>Sauvegarder</button>' : ''}</div><p class="note" data-note role="status">${note}</p><div class="move"></div>
       <div class="opts"><label for="q">Qualité</label><select id="q">${['Basse', 'Moyenne', 'Haute'].map((n, i) => `<option value="${i}" ${g.quality === i ? 'selected' : ''}>${n}</option>`).join('')}</select>
-      <label for="v">Volume</label><input id="v" type="range" min="0" max="1" step=".05" value="${g.volume}"><label for="s">Sensibilité</label><input id="s" type="range" min=".0006" max=".005" step=".0001" value="${g.player?.sens ?? 0.0021}"></div>
+      <label for="v">Volume</label><input id="v" type="range" min="0" max="1" step=".05" value="${g.volume}"><label for="s">Sensibilité</label><input id="s" type="range" min=".0006" max=".005" step=".0001" value="${g.player?.sens ?? 0.0021}"><label for="f">Images par seconde</label><input id="f" type="checkbox" ${g.meter ? 'checked' : ''}></div>
       <div class="keys">${([['ZQSD / WASD', 'se déplacer, piloter'], ['Souris', 'viser · clic : tirer · clic droit : épauler'], ['Espace / C', 'sauter, monter / descendre'], ['Maj', 'courir, nager vite, moteur à fond'], ['E', 'interagir'], ['R', 'recharger'], ['1 à 6 / molette', 'changer d’arme'], ['F', 'lampe torche'], ['B', 'construire · T : catégorie'], ['Tab', 'soute, fabrication, recherche, énergie, contrats'], ['G', 'récupérer et recharger une machine'], ['V', 'sonar'], ['H', 'se soigner']]).map(([k, d]) => `<div><kbd>${k}</kbd><span>${d}</span></div>`).join('')}</div></div>`;
     m.querySelector<HTMLElement>('[data-go]')!.onclick = () => g.resume();
     const FAIL = 'Ce navigateur refuse d’enregistrer : la partie sera perdue si vous fermez la page.', say = m.querySelector<HTMLElement>('[data-note]')!;
@@ -285,8 +286,17 @@ export class Hud {
     const n = m.querySelector<HTMLElement>('[data-new]');
     if (n) n.onclick = () => { if (n.dataset.sure) g.newGame(); else { n.dataset.sure = '1'; n.textContent = 'Effacer la sauvegarde ?'; } };
     m.querySelector<HTMLSelectElement>('#q')!.onchange = (e) => g.setQuality(+(e.target as HTMLSelectElement).value);
+    m.querySelector<HTMLInputElement>('#f')!.onchange = (e) => g.setMeter((e.target as HTMLInputElement).checked);
     m.querySelector<HTMLInputElement>('#v')!.oninput = (e) => g.setVolume(+(e.target as HTMLInputElement).value);
     m.querySelector<HTMLInputElement>('#s')!.oninput = (e) => { g.player.sens = +(e.target as HTMLInputElement).value; };
+  }
+
+  private mt = 0; private mn = 0; private mw = 0;
+  /** Compteur d'images par seconde (moyenne et image la plus lente sur une demi-seconde). */
+  meter(dt: number, on: boolean, scale: number) {
+    if (!on) { if (this.mt) { this.mt = this.mn = this.mw = 0; this.vis('fps', false); } return; }
+    this.mt += dt; this.mn++; this.mw = Math.max(this.mw, dt); if (this.mt < 0.5) return;
+    this.vis('fps', true); this.txt('fps', `${Math.round(this.mn / this.mt)} img/s · pire ${Math.round(this.mw * 1000)} ms · net ${Math.round(scale * 100)} %`); this.mt = 1e-6; this.mn = 0; this.mw = 0;
   }
 
   update(dt: number, prompt: string | null) {
