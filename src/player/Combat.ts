@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Game } from '../Game';
 import { model } from '../core/Assets';
 
-export type HitKind = 'harpoon' | 'plasma' | 'knife' | 'bolt' | 'turret' | 'scatter' | 'torpedo';
+export type HitKind = 'harpoon' | 'plasma' | 'knife' | 'bolt' | 'turret' | 'scatter' | 'torpedo' | 'arc' | 'shock';
 export interface Target { pos: THREE.Vector3; radius: number; alive: boolean; team: 'foe' | 'friend' | 'prop'; hurt(dmg: number, kind: HitKind, at: THREE.Vector3, dir: THREE.Vector3): void; }
 interface Shot { kind: HitKind; o: THREE.Object3D; p: THREE.Vector3; v: THREE.Vector3; dmg: number; life: number; foe: boolean; trail: number; }
 
@@ -16,9 +16,30 @@ export class Combat {
   targets = new Set<Target>();
   private shots: Shot[] = [];
   private stuck: { o: THREE.Object3D; t: number }[] = [];
-  private proto = { plasma: glow(0x3fd8ff, 7, 0.035, 0.34), bolt: glow(0xff4a1c, 7, 0.05, 0.3), turret: glow(0x6ff0ff, 6, 0.045, 0.6), scatter: glow(0xffc060, 6, 0.016, 0.16) };
+  private proto = { plasma: glow(0x3fd8ff, 7, 0.035, 0.34), bolt: glow(0xff4a1c, 7, 0.05, 0.3), turret: glow(0x6ff0ff, 6, 0.045, 0.6), scatter: glow(0xffc060, 6, 0.016, 0.16), shock: glow(0xffd23c, 7, 0.06, 0.34) };
+  private arcs: { a: THREE.Vector3; b: THREE.Vector3; t: number; w: number }[] = []; private arcMesh: THREE.InstancedMesh; private arcT = 0;
   private d = new THREE.Vector3(); private c = new THREE.Vector3();
-  constructor(private g: Game) {}
+  constructor(private g: Game) {
+    this.arcMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1, 1, 5, 1, true).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 5, 8) }), 260);
+    this.arcMesh.count = 0; this.arcMesh.frustumCulled = false; g.scene.add(this.arcMesh);
+  }
+  /** Éclair entre deux points, pendant t secondes. */
+  arc(a: THREE.Vector3, b: THREE.Vector3, t = 0.14, w = 0.02) { this.arcs.push({ a: a.clone(), b: b.clone(), t, w }); this.arcT = 0; }
+  private drawArcs(dt: number) {
+    this.arcs = this.arcs.filter((k) => (k.t -= dt) > 0);
+    if (!this.arcs.length) { this.arcMesh.count = 0; return; }
+    if ((this.arcT -= dt) > 0) return; this.arcT = 0.045; // le tracé change une vingtaine de fois par seconde
+    const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), Z = new THREE.Vector3(0, 0, 1), S = new THREE.Vector3(), mid = new THREE.Vector3(), d = new THREE.Vector3(); let n = 0;
+    const seg = (p: THREE.Vector3, q: THREE.Vector3, w: number) => { if (n >= 260) return; d.copy(q).sub(p); const l = d.length() || 1e-3; Q.setFromUnitVectors(Z, d.divideScalar(l)); this.arcMesh.setMatrixAt(n++, M.compose(mid.copy(p).add(q).multiplyScalar(0.5), Q, S.set(w, w, l))); };
+    for (const k of this.arcs) {
+      const L = k.a.distanceTo(k.b), N = Math.min(16, Math.max(4, Math.round(L * 1.6))), j = Math.min(L * 0.07, 2.2); let p = k.a.clone();
+      for (let i = 1; i <= N; i++) {
+        const q = k.a.clone().lerp(k.b, i / N); if (i < N) q.add(new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(j * 2));
+        seg(p, q, k.w); if (i < N && Math.random() < 0.25) seg(q, q.clone().add(new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.7, Math.random() - 0.5).multiplyScalar(j * 4)), k.w * 0.45); p = q;
+      }
+    }
+    this.arcMesh.count = n; this.arcMesh.instanceMatrix.needsUpdate = true;
+  }
 
   fire(kind: HitKind, p: THREE.Vector3, dir: THREE.Vector3, speed: number, dmg: number, foe = false) {
     const solid = kind === 'harpoon' || kind === 'torpedo', o = solid ? model(kind === 'harpoon' ? 'harpoon_bolt' : 'torp') : this.proto[kind as 'plasma'].clone();
@@ -47,7 +68,7 @@ export class Combat {
     return null;
   }
   update(dt: number) {
-    const g = this.g;
+    const g = this.g; this.drawArcs(dt);
     this.shots = this.shots.filter((s) => {
       s.life -= dt;
       const wet = g.isWet(s.p);
@@ -70,7 +91,7 @@ export class Combat {
         s.trail = 0.9;
         if (s.kind === 'harpoon') { if (wet) g.fx.bubbles(s.p, 2, 0.08); }
         else if (s.kind === 'torpedo') { if (wet) g.fx.bubbles(s.p, 4, 0.12); else g.fx.smoke(s.p, 1, 0.1, [0.6, 0.6, 0.6]); }
-        else if (s.kind !== 'scatter') g.fx.emit(0, s.p, new THREE.Vector3(), { life: 0.16, size: 0.22, color: s.foe ? [1, 0.25, 0.08] : [0.2, 0.75, 1], a: 0.6 });
+        else if (s.kind !== 'scatter') g.fx.emit(0, s.p, new THREE.Vector3(), { life: 0.16, size: 0.22, color: s.kind === 'shock' ? [1, 0.8, 0.2] : s.foe ? [1, 0.25, 0.08] : [0.2, 0.75, 1], a: 0.6 });
       }
       const col: [number, number, number] = s.kind === 'harpoon' || s.kind === 'scatter' ? [1, 0.75, 0.4] : s.foe ? [1, 0.35, 0.12] : [0.35, 0.85, 1];
       if (s.kind === 'torpedo' && (hit || w || s.life <= 0)) { this.blast(s.p, s.dmg, this.d); s.o.removeFromParent(); return false; }
@@ -101,6 +122,6 @@ export class Combat {
       const k = 1 - (l / R) * 0.75; t.hurt(t === g.player.target ? dmg * k * 0.16 : dmg * k, 'torpedo', t.pos.clone(), v.normalize());
     }
   }
-  reset() { for (const s of [...this.shots, ...this.stuck]) g_remove(s.o); this.shots = []; this.stuck = []; }
+  reset() { for (const s of [...this.shots, ...this.stuck]) g_remove(s.o); this.shots = []; this.stuck = []; this.arcs = []; this.arcMesh.count = 0; }
 }
 const g_remove = (o: THREE.Object3D) => o.removeFromParent();

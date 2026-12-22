@@ -1,7 +1,7 @@
 import type { ItemId, Stock } from '../items';
 
 /** Simulation pure de l'usine (grille, sans rendu) — testée dans tests/factory.test.ts */
-export type MachineType = 'conveyor' | 'collector' | 'sorter' | 'smelter' | 'storage' | 'generator' | 'turret' | 'assembler' | 'drill' | 'farm' | 'repair' | 'railgun' | 'hub' | 'fusion';
+export type MachineType = 'conveyor' | 'collector' | 'sorter' | 'smelter' | 'storage' | 'generator' | 'turret' | 'assembler' | 'drill' | 'farm' | 'repair' | 'railgun' | 'hub' | 'fusion' | 'solar' | 'wind' | 'accu' | 'bio' | 'thermo' | 'rod' | 'tesla' | 'charger' | 'shield' | 'singularity' | 'beacon' | 'lamp';
 /** 0 = nord (-z), 1 = est (+x), 2 = sud (+z), 3 = ouest (-x) */
 export type Dir = 0 | 1 | 2 | 3;
 export const DIRS: [number, number][] = [[0, -1], [1, 0], [0, 1], [-1, 0]];
@@ -9,22 +9,37 @@ export interface Machine {
   id: number; type: MachineType; x: number; z: number; dir: Dir; hp: number;
   item: ItemId | null; t: number; from: Dir; buf: Stock; out: ItemId[]; filter: ItemId; cores: number; active: boolean;
 }
-export const POWER: Record<MachineType, number> = { conveyor: 0, collector: 1, sorter: 0.5, smelter: 2, storage: 0, generator: -6, turret: 1.5, assembler: 3, drill: 3, farm: 1, repair: 2, railgun: 4, hub: 2, fusion: -40 };
+export const POWER: Record<MachineType, number> = { conveyor: 0, collector: 1, sorter: 0.5, smelter: 2, storage: 0, generator: -6, turret: 1.5, assembler: 3, drill: 3, farm: 1, repair: 2, railgun: 4, hub: 2, fusion: -40, solar: -5, wind: -12, accu: 0, bio: -10, thermo: -18, rod: 0, tesla: 3, charger: 1, shield: 5, singularity: -120, beacon: 0, lamp: 0.5 };
+/** Réserve de courant (kJ) apportée par une machine. */
+export const STORE: Partial<Record<MachineType, number>> = { accu: 600, rod: 300 };
+/** Durée de combustion (s) dans le biogénérateur. */
+export const FUEL: Partial<Record<ItemId, number>> = { plastic: 12, polymer: 30, fish: 40, rarefish: 90 };
+/** Énergie à réunir pour allumer le phare Hadal (kJ), et puissance maximale absorbée (kW). */
+export const BEACON = 150000, BEACON_KW = 150;
 export const SMELT: Partial<Record<ItemId, { n: number; out: ItemId; time: number }>> = {
   scrap: { n: 2, out: 'ingot', time: 4 }, plastic: { n: 2, out: 'polymer', time: 3 }, gear: { n: 1, out: 'circuit', time: 5 },
 };
 /** Recettes de l'assembleur : la recette active est l'objet produit (champ `filter`). */
 export const ASSEMBLE: Partial<Record<ItemId, { in: Stock; n: number; time: number; tier: number }>> = {
   servo: { in: { gear: 1, ingot: 1 }, n: 1, time: 6, tier: 3 }, battery: { in: { circuit: 1, polymer: 2 }, n: 1, time: 8, tier: 3 }, alloy: { in: { titanium: 2, ingot: 1 }, n: 1, time: 9, tier: 4 },
+  coil: { in: { circuit: 1, ingot: 1 }, n: 1, time: 6, tier: 4 }, supercell: { in: { battery: 2, coil: 1, crystal: 1 }, n: 1, time: 14, tier: 6 },
   harpoon: { in: { ingot: 1 }, n: 6, time: 5, tier: 3 }, cell: { in: { circuit: 1, polymer: 1 }, n: 3, time: 6, tier: 3 }, shell: { in: { ingot: 1, polymer: 1 }, n: 3, time: 6, tier: 4 },
 };
-export const FILTERS: ItemId[] = ['scrap', 'plastic', 'gear', 'ingot', 'polymer', 'circuit', 'titanium', 'crystal', 'servo', 'battery', 'alloy', 'fish'];
+export const FILTERS: ItemId[] = ['scrap', 'plastic', 'gear', 'ingot', 'polymer', 'circuit', 'titanium', 'crystal', 'servo', 'battery', 'alloy', 'coil', 'supercell', 'fish'];
 const BELT = 1.6, COLLECT = 6, DRILL = 9, FARM = 25;
 export const cellKey = (x: number, z: number) => `${x},${z}`;
 
 export class Factory {
   grid = new Map<string, Machine>();
   supply = 0; demand = 0; ratio = 0;
+  /** Réserve des accumulateurs (kJ), sa capacité, et ce qui y entre ou en sort (kW). */
+  stored = 0; capacity = 0; net = 0;
+  /** Conditions extérieures : ensoleillement et vent de 0 à 1, courant reçu des bouées-relais (kW). */
+  env = { sun: 1, wind: 0.3, extra: 0 };
+  /** Types de machines coupés depuis le tableau électrique. */
+  off = new Set<MachineType>();
+  /** Bilan par type (kW, positif = production), pour l'affichage. */
+  flow: Partial<Record<MachineType, number>> = {};
   /** Cadence des machines (maîtrise). */
   boost = 1;
   private nid = 1;
@@ -48,6 +63,7 @@ export class Factory {
       case 'smelter':
         if (!SMELT[it] || (m.buf[it] ?? 0) >= 4 || from === m.dir) return false;
         m.buf[it] = (m.buf[it] ?? 0) + 1; return true;
+      case 'bio': if (!FUEL[it] || (m.buf[it] ?? 0) >= 10) return false; m.buf[it] = (m.buf[it] ?? 0) + 1; return true;
       case 'assembler': {
         const need = ASSEMBLE[m.filter]?.in[it];
         if (!need || (m.buf[it] ?? 0) >= need * 3 || from === m.dir) return false;
@@ -61,11 +77,40 @@ export class Factory {
     const [dx, dz] = DIRS[d];
     return this.accept(this.at(m.x + dx, m.z + dz), it, ((d + 2) % 4) as Dir);
   }
-  tick(dt: number) {
-    this.supply = 0; this.demand = 0;
-    for (const m of this.grid.values()) { const p = POWER[m.type]; if (p < 0) this.supply += -p + m.cores * 12; else this.demand += p; }
-    this.ratio = this.demand ? Math.min(1, this.supply / this.demand) : 1;
+  /** Production actuelle d'un générateur (kW). */
+  output(m: Machine) {
+    switch (m.type) {
+      case 'solar': return 5 * this.env.sun;
+      case 'wind': return 2 + 10 * this.env.wind;
+      case 'bio': return m.t > 0 ? 10 : 0;
+      default: return -POWER[m.type] + m.cores * 12;
+    }
+  }
+  /** Puise dans la réserve ; refuse si elle ne suffit pas. */
+  drain(kj: number) { if (this.stored < kj) return false; this.stored -= kj; return true; }
+  /** Bilan électrique : le surplus charge les accumulateurs puis le phare, le manque les vide. */
+  private power(dt: number) {
+    const F: Partial<Record<MachineType, number>> = {}, beacons: Machine[] = [];
+    this.supply = this.env.extra; this.demand = 0; this.capacity = 0;
     for (const m of this.grid.values()) {
+      this.capacity += STORE[m.type] ?? 0; if (this.off.has(m.type)) continue;
+      const p = POWER[m.type]; let kw = 0;
+      if (m.type === 'bio') { if ((m.t -= dt) <= 0) { m.t = 0; for (const k in FUEL) if (m.buf[k as ItemId]) { m.buf[k as ItemId]!--; m.t = FUEL[k as ItemId]!; break; } } m.active = m.t > 0; }
+      if (p < 0) { kw = this.output(m); this.supply += kw; } else if (p > 0) { kw = -p; this.demand += p; }
+      if (m.type === 'beacon') { m.active = false; if (m.t < BEACON) beacons.push(m); }
+      if (kw) F[m.type] = (F[m.type] ?? 0) + kw;
+    }
+    let rest = this.supply - this.demand; this.stored = Math.min(this.stored, this.capacity);
+    if (rest >= 0) {
+      const c = Math.min(rest * dt, this.capacity - this.stored); this.stored += c; this.net = c / dt; rest -= this.net; this.ratio = 1;
+      for (const m of beacons) { const k = Math.min(rest, BEACON_KW); if (k <= 0.01) break; m.t = Math.min(BEACON, m.t + k * dt); m.active = true; rest -= k; F.beacon = (F.beacon ?? 0) - k; }
+    } else { const d = Math.min(-rest * dt, this.stored); this.stored -= d; this.net = -d / dt; this.ratio = Math.min(1, (this.supply + d / dt) / this.demand); }
+    this.flow = F;
+  }
+  tick(dt: number) {
+    this.power(dt);
+    for (const m of this.grid.values()) {
+      if (this.off.has(m.type)) { m.active = false; continue; }
       const e = dt * this.ratio * this.boost;
       switch (m.type) {
         case 'conveyor':
@@ -111,6 +156,7 @@ export class Factory {
           if (m.item) { const r = SMELT[m.item]!; m.t += e; if (m.t >= r.time) { m.out.push(r.out); m.item = null; m.t = 0; } }
           break;
         }
+        case 'bio': case 'beacon': break; // gérés avec le courant
         default: m.active = this.ratio > 0;
       }
     }

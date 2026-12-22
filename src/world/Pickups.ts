@@ -26,6 +26,7 @@ export class Pickups {
       this.mkNode(id, new THREE.Vector3(x, y, z));
     }
   }
+  minerals() { return this.nodes.filter((n) => n.t.alive && (n.id === 'titanium' || n.id === 'crystal')); }
   private mkNode(id: ItemId, p: THREE.Vector3) {
     const g = this.g, o = model(ITEMS[id].model), big = id === 'crystal' ? 1.4 : 2;
     o.position.copy(p); o.position.y += id === 'crystal' ? 0 : 0.2; o.scale.setScalar(big); o.rotation.set(id === 'crystal' ? 0 : 0.25, this.rng.next() * 6, 0); g.world.add(o);

@@ -44,7 +44,7 @@ export class Pipeline {
           float sunk = smoothstep(.0, .25, uSunDir.y);
           if (uMode < .5) {
             if (z < 1.) {
-              if (p.y < 0.) c *= 1. + (caustic(p) - .35) * 1.5 * sunk * exp(p.y * .08);
+              if (p.y < 0.) c *= 1. + (caustic(p) - .35) * 1.5 * sunk * exp(p.y * .08) * smoothstep(-.4, -2., p.y);
               else c = aerial(c, d, dist);
             }
           } else {

@@ -16,7 +16,7 @@ const helpers = () => {
     ok(c, m) { if (!c) throw new Error('ÉCHEC : ' + m); },
     // robot : traverse le donjon par les portes jusqu'à la cible, combat ce qu'il voit
     bot(goal, max = 90, near = 2.2) {
-      const p = g.player, d = g.dungeon; let last = 1e9, stuck = 0;
+      const p = g.player, d = g.dungeon; let last = 1e9, stuck = 0, lp = null, dodge = 0;
       const done = step(max, () => {
         const wet = d.style.flooded, room = d.roomAt(p.pos), foe = g.enemies.filter((e) => e.alive && g.phys.clear(p.eye, e.pos)).sort((a, b) => a.pos.distanceTo(p.eye) - b.pos.distanceTo(p.eye))[0];
         const w = g.weapons; I.buttons = 0; keys();
@@ -24,7 +24,7 @@ const helpers = () => {
         const wp = d.waypoint(p.pos, goal) ?? goal, t = wp.equals(p.pos) ? null : wp;
         // porte fermée ?
         const door = [d.nextDoor(p.pos, goal)].filter((o) => o && o.open < 0.8)[0];
-        if ((!t && door) || (door && door.pos.distanceTo(p.eye) < 3.2 && !door.want && (!door.locked || d.state.key))) { const q = door.pos; aim(new V(q.x, 1.5, q.z)); if (door.pos.distanceTo(p.eye) < 3) { if (!door.want) I.pressed.add('KeyE'); } else keys('KeyW'); return; }
+        if ((!t && door) || (door && door.pos.distanceTo(p.eye) < 3.2 && !door.want && (!door.locked || d.state.key))) { const q = door.pos; aim(new V(q.x, 1.5, q.z)); if (door.pos.distanceTo(p.eye) < 3) { if (!door.want) I.pressed.add('KeyE'); } else { const mv = lp ? p.pos.distanceTo(lp) : 1; lp = p.pos.clone(); stuck = mv < 0.02 ? stuck + 1 : Math.max(0, stuck - 2); if (stuck > 130) stuck = 0; if (stuck > 12) dodge = 25; const e = dodge-- > 0; keys(e && dodge > 12 ? 'KeyS' : 'KeyW', e ? 'KeyD' : ''); if (e && wet) I.keys.add('Space'); } return; }
         const tt = t && new V(t.x, wet ? t.y + 0.6 : p.eye.y, t.z); if (!t) return; aim(tt);
         const h = Math.hypot(goal.x - p.pos.x, goal.z - p.pos.z); if (h < near && room === d.roomAt(goal)) return true;
         const k = ['KeyW']; const sp = Math.hypot(p.vel.x, p.vel.z); stuck = sp < 0.6 ? stuck + 1 : Math.max(0, stuck - 2); if (stuck > 12) { k.push((stuck >> 5) % 2 ? 'KeyA' : 'KeyD'); if (!wet) k.push('Space'); if (stuck > 90) k.shift(), stuck > 130 && (stuck = 0); }
@@ -60,8 +60,8 @@ const scenarios = {
   }); },
   async base(p) { return p.evaluate(() => {
     start(); g.tier = 2; const P = g.player, B = g.base; g.inv.add('scrap', 30); g.inv.add('gear', 6); g.inv.add('plastic', 10); g.inv.add('ingot', 6); g.inv.add('circuit', 3);
-    P.teleport(new V(4, 1.2, 4)); step(0.3); tap('KeyB'); ok(B.building, 'mode construction'); tap('Digit3'); aim(new V(4, 1.2, 0)); const n = B.factory.grid.size; click(); ok(B.factory.grid.size === n + 1 && B.factory.at(2, 0).type === 'smelter', 'pose une fonderie');
-    tap('Digit7'); aim(new V(2, 1.2, 6)); // occupé par le collecteur
+    P.teleport(new V(4, 1.2, 4)); step(0.3); tap('KeyB'); ok(B.building, 'mode construction'); tap('Digit3'); ok(B.sel === 2, 'choix dans la catégorie'); aim(new V(4, 1.2, 0)); const n = B.factory.grid.size; click(); ok(B.factory.grid.size === n + 1 && B.factory.at(2, 0).type === 'smelter', 'pose une fonderie');
+    tap('KeyT'); tap('KeyT'); tap('Digit1'); aim(new V(2, 1.2, 6)); // occupé par le collecteur
     const c = g.inv.count('ingot'); click(); ok(g.inv.count('ingot') === c, 'case occupée refusée'); aim(new V(7.9, 1.2, 4)); click(); ok(B.factory.at(4, 2)?.type === 'turret', 'tourelle'); tap('KeyB');
     const m = B.factory.at(2, 0); P.teleport(new V(4, 1.2, 2.4)); step(0.2); aim(new V(4, 2.2, 0)); tap('KeyE'); ok(m.buf.scrap === 4 || m.item, 'fonderie chargée ' + JSON.stringify(m.buf)); step(12); ok(m.out.length >= 2, 'lingots produits ' + m.out); const i0 = g.inv.count('ingot'); aim(new V(4, 2.2, 0)); tap('KeyE'); ok(g.inv.count('ingot') > i0 || g.inv.count('polymer') > 0, 'récupérés');
     step(30); ok(Object.keys(B.factory.at(1, 0).buf).length, 'la chaîne de départ remplit le stockage');
@@ -76,9 +76,9 @@ const scenarios = {
     tap('Digit3'); step(1); e = foe('crawler', 3.4); aim(e.pos); g.input.buttons = 1; ok(step(4, () => { aim(e.pos); return !e.alive; }), 'couteau tue'); g.input.buttons = 0; return g.stats;
   }); },
 };
-for (const [id] of [['wreck'], ['bunker'], ['temple'], ['tanker'], ['station'], ['nexus']]) scenarios['donjon_' + id] = (p) => p.evaluate(async ({ id }) => {
+for (const [id] of [['wreck'], ['bunker'], ['temple'], ['tanker'], ['station'], ['nexus'], ['volta'], ['ark']]) scenarios['donjon_' + id] = (p) => p.evaluate(async ({ id }) => {
   const S = (await import('/src/world/layout.ts')).SITES.find((q) => q.id === id), hard = S.diff > 1.5 ? 1 : 0;
-  start(); const P = g.player; g.inv.add('harpoon', 60); g.inv.add('medkit', 12); g.upgrades.suit = 1 + (id === 'nexus' ? 1 : 0); g.upgrades.o2 = 3; if (hard) Object.assign(g.upgrades, { power: 3, armor: 2, key: 1 }); g.tier = S.tier; if (id !== 'wreck') { g.weapons.owned.add('plasma'); g.inv.add('cell', 14); g.weapons.select('plasma'); }
+  start(); const P = g.player; g.inv.add('harpoon', 60); g.inv.add('medkit', 12); g.upgrades.suit = 1 + (S.tier >= 7 ? 1 : 0); g.upgrades.o2 = 3; if (hard) Object.assign(g.upgrades, { power: 3, armor: 2, key: 1 }); g.tier = S.tier; if (id !== 'wreck') { g.weapons.owned.add('plasma'); g.inv.add('cell', 14); g.weapons.select('plasma'); }
   // entrée par le sas extérieur, avec la vraie interaction
   const it = g.interactables.find((q) => q.label?.()?.startsWith('Entrer') && Math.hypot(q.pos.x - S.x, q.pos.z - S.z) < 25);
   P.hp = P.maxHp; const c = g.phys.sets.find((s) => Math.hypot(s.pos.x - it.pos.x, s.pos.z - it.pos.z) < 25 && s.radius === 45);
@@ -88,7 +88,7 @@ for (const [id] of [['wreck'], ['bunker'], ['temple'], ['tanker'], ['station'], 
   const chest = (i, n) => { ok(bot(R(i), 150), `atteint ${n} (salle ${i}) depuis ${d.roomAt(P.pos)} munitions ${JSON.stringify([g.weapons.mag, g.inv.items, g.weapons.current])} hp ${P.hp} o2 ${P.o2} t ${g.time.toFixed(0)} visites ${[...g.visited]} portes ${JSON.stringify(d.doors.map((o) => [o.link, +o.open.toFixed(1), o.want, o.locked, o.pos.x, o.pos.z]).filter((o) => Math.hypot(o[4] - P.pos.x, o[5] - P.pos.z) < 12))} chemin ${JSON.stringify([d.waypoint(P.pos, R(i)), plan.rooms[i].cells, P.vel])} ennemis ${JSON.stringify(g.enemies.filter((e) => e.alive && g.phys.clear(P.eye, e.pos)).map((e) => [e.kind, e.state, e.hp | 0, ...e.pos.toArray().map((x) => +x.toFixed(1))]))} pos ${P.pos.toArray().map((x) => x.toFixed(1))}`); const q = d.inter.filter((x) => x.label()?.includes('coffre')).sort((a, b) => a.pos.distanceTo(P.pos) - b.pos.distanceTo(P.pos))[0]; ok(bot(q.pos, 25, 2), 'approche coffre ' + n); aim(q.pos); tap('KeyE'); };
   chest(plan.key, 'clé'); ok(d.state.key, 'carte obtenue'); chest(plan.special, 'coffre spécial'); if (id === 'wreck') ok(g.weapons.owned.has('plasma'), 'plasma obtenu');
   const bc = plan.rooms[plan.boss].cells; const door = plan.rooms[plan.boss].doors[0]; g.inv.add('cell', 14); g.weapons.select('plasma');
-  bot(new V(door.cx * 12, 1, door.cz * 12), 150, 2.5); const boss = d.bossEnemy; let t0 = g.time; for (let k = 0; k < 40 && boss.alive && P.alive; k++) { const c = bc[k % 4]; bot(new V(c[0] * 12 + (c[0] === bc[0][0] ? -1 : 1), 1, c[1] * 12 + (c[1] === bc[0][1] ? -1 : 1)), 14, 2.6); } ok(!boss.alive, `boss vaincu, pv ${boss.hp} engagé ${d.bossFought} salle ${d.roomAt(P.pos)}/${plan.boss}`); log.boss_s = +(g.time - t0).toFixed(1); void bc;
+  bot(new V(door.cx * 12, 1, door.cz * 12), 150, 2.5); const boss = d.bossEnemy; let t0 = g.time; for (let k = 0; k < 40 && boss.alive && P.alive; k++) { const c = bc[k % 4]; bot(new V(c[0] * 12 + (c[0] === bc[0][0] ? -1 : 1), 1, c[1] * 12 + (c[1] === bc[0][1] ? -1 : 1)), 14, 2.6); } ok(!boss.alive, `boss vaincu, vivant ${P.alive} pos ${P.pos.toArray().map((x) => x.toFixed(1))} ennemis ${JSON.stringify(g.enemies.filter((e) => e.alive).map((e) => [e.kind, e.state, e.hp | 0, +e.pos.distanceTo(P.pos).toFixed(1)]).sort((a, b) => a[3] - b[3]).slice(0, 5))} mun ${JSON.stringify([g.weapons.current, g.weapons.mag, g.inv.count('cell'), g.inv.count('harpoon')])} o2 ${P.o2} t ${g.time.toFixed(0)} pv ${boss.hp} engagé ${d.bossFought} salle ${d.roomAt(P.pos)}/${plan.boss}`); log.boss_s = +(g.time - t0).toFixed(1); void bc;
   ok(bot(d.corePos, 40, 2.9), 'atteint le réacteur'); aim(d.corePos); tap('KeyE'); ok(d.state.cleared, 'réacteur sécurisé'); step(1); aim(d.corePos); tap('KeyE'); step(1.5); ok(!g.dungeon && g.mode === 'ocean', 'ressort'); ok(P.alive, 'vivant'); ok(g.sites[id].cleared && g.sites[id].won, 'état conservé');
   if (id === 'wreck') { const it2 = g.interactables.find((q) => q.label?.()?.startsWith('Replonger')); it2.use(); step(1.5); ok(g.dungeon && g.sites.wreck.level === 1 && !g.sites.wreck.cleared && g.dungeon.bossEnemy.hp > 850, 'corruption : donjon relancé, plus dur'); g.exitDungeon(); ok(g.siteWon('wreck'), 'victoire conservée'); } log.kills = g.stats.kills; void hp0; return log;
 }, { id });
@@ -113,7 +113,7 @@ scenarios.progression = async (p) => {
   await st(() => { g.contracts[0] = { kind: 'deliver', item: 'scrap', n: 10, from: 0, reward: { data: 2 }, who: 'Test' }; }); await click('[data-tab=jobs]'); await click('[data-claim="0"]'); 
   return st(() => { ok(g.inv.count('data') === 2 && g.stats.contracts === 1 && g.contracts.length === 3, 'contrat honoré'); g.ui.closeInventory();
     const B = g.base; g.tier = 7; Object.assign(g.inv.items, { scrap: 400, ingot: 400, gear: 99, circuit: 99, polymer: 99, titanium: 99, servo: 99, battery: 99, alloy: 99, core: 9, fish: 9 });
-    ['farm', 'assembler', 'hub', 'drill', 'repair', 'railgun', 'fusion'].forEach((t, i) => { ok(B.add(t, -2 + i, -3, 2), t); }); const a = B.factory.at(-1, -3); step(0.2); const it = g.interactables.find((q) => q.label?.()?.includes('Servomoteur')); it.use(); ok(a.buf.gear === 3, 'assembleur chargé'); it.alt(); ok(a.filter === 'battery' && !a.buf.gear, 'recette changée'); it.use();
+    ['farm', 'assembler', 'hub', 'drill', 'repair', 'railgun', 'fusion'].forEach((t, i) => { ok(B.add(t, -2 + i, -3, 2), t); }); const a = B.factory.at(-1, -3); step(0.2); const it = g.interactables.find((q) => q.label?.()?.includes('Servomoteur') && !q.label().includes('bouée')); it.use(); ok(a.buf.gear === 3, 'assembleur chargé'); it.alt(); ok(a.filter === 'battery' && !a.buf.gear, 'recette changée'); it.use();
     const hub = B.factory.at(0, -3), n = g.inv.count('titanium'); ok(B.factory.accept(hub, 'titanium', 0), 'relais'); step(0.1); ok(g.inv.count('titanium') === n + 1, 'relais → soute'); a.hp = 40; step(20); ok(a.hp > 90, 'réparation ' + a.hp); ok(a.out.length > 0, 'batteries');
     const W = g.weapons, P = g.player; g.craft('scatter'); g.craft('torpedo'); ok(W.owned.has('scatter') && W.owned.has('torpedo'), 'armes fabriquées'); P.invul = true; P.teleport(new V(4, 1.2, 5)); step(0.6);
     const foe = (k, z) => { const e = g.spawn(k, new V(4, 2.4, z), null); e.update = () => {}; e.state = 'attack'; return e; };
@@ -121,6 +121,46 @@ scenarios.progression = async (p) => {
     tap('Digit5'); step(1); e = foe('drone', -1.5); const e2 = foe('drone', -2.8); aim(e.pos); click(); step(1.2); ok(!e.alive && !e2.alive, 'torpille de zone ' + e.hp + ' ' + e2.hp); return { palier: g.tier, contrats: g.stats.contracts };
   });
 };
+scenarios.menu_principal = async (p) => {
+  const st = (f) => p.evaluate(f), load = async () => { await p.reload(); await p.waitForFunction('window.game', null, { timeout: 60000 }); await p.evaluate(helpers); };
+  // vrais clics : jouer, pause, sauvegarder et quitter, continuer
+  await st(() => { start(); g.paused = false; step(0.5); g.inv.add('volt', 3); g.player.teleport(new V(3, 1.2, 5), 1); g.player.hp = 70; step(0.5); g.pause?.(); if (!g.paused) { g.paused = true; g.ui.menu('pause'); } });
+  await p.click('[data-save]', { timeout: 15000 }); if (!(await p.textContent('[data-note]')).includes('sauvegardée')) throw new Error('message de sauvegarde');
+  await p.click('[data-quit]', { timeout: 15000 }); if (!(await p.textContent('.menu h1, h1')).toLowerCase().includes('deep')) throw new Error('écran titre absent');
+  await st(() => ok(g.paused && g.menuCam && g.hasSave, 'au menu'));
+  await p.click('[data-go]', { timeout: 15000 }); await st(() => { ok(!g.paused && g.inv.count('volt') === 3, 'reprise sans recharger'); ok(Math.hypot(g.player.pos.x - 3, g.player.pos.z - 5) < 1, 'même endroit'); });
+  await load(); await st(() => { ok(g.inv.count('volt') === 3 && Math.hypot(g.player.pos.x - 3, g.player.pos.z - 5) < 1 && Math.round(g.player.hp) >= 69, 'position et santé rechargées ' + g.player.pos.toArray() + ' ' + g.player.hp); });
+  // depuis un donjon : on reprend devant le sas ; à la barre : sur le bateau
+  await st(() => { start(); step(0.2); g.upgrades.suit = 1; const it = g.interactables.find((q) => q.label?.()?.startsWith('Entrer')); g.player.teleport(it.pos.clone()); it.use(); step(1.5); ok(g.dungeon, 'dans la ruine'); g.inv.add('relic', 2); ok(g.toMenu() && !g.dungeon && g.mode === 'ocean', 'menu depuis la ruine'); });
+  await load(); await st(() => { start(); step(0.3); ok(g.inv.count('relic') === 2 && g.player.pos.y < -8, 'devant le sas ' + g.player.pos.y); g.player.seat = 'helm'; step(0.2); g.toMenu(); ok(!g.player.seat, 'barre lâchée'); });
+  await load(); return st(() => { start(); step(0.6); ok(g.player.grounded === g.boat.set, 'sur le bateau'); return 'ok'; });
+};
+scenarios.energie = async (p) => p.evaluate(() => {
+  start(); const B = g.base, F = B.factory, P = g.player; g.tier = 9; g.sky.hour = 12; P.invul = true; step(0.2);
+  const all = { scrap: 999, ingot: 999, gear: 99, circuit: 99, polymer: 99, plastic: 99, titanium: 99, servo: 99, battery: 99, alloy: 300, coil: 99, supercell: 99, volt: 60, core: 30, fish: 9, relic: 20, crystal: 20 }; Object.assign(g.inv.items, all);
+  for (let x = -2; x < 6; x++) for (const z of [-3, -4, -5]) if (!B.tiles.has(x + ',' + z)) B.addTile(x, z);
+  const kinds = ['solar', 'wind', 'accu', 'bio', 'charger', 'rod', 'thermo', 'tesla', 'shield', 'singularity', 'lamp', 'beacon']; const M = {}; kinds.forEach((t, i) => { M[t] = B.add(t, -2 + (i % 6), -3 - Math.floor(i / 6) * 2, 2); ok(M[t], 'pose ' + t); });
+  step(8); ok(F.stored > 300, 'réserve ' + F.stored); ok(F.supply > 140, 'production ' + F.supply); ok(M.beacon.t > 0 || F.stored < F.capacity, 'phare');
+  // interactions
+  const near = (s) => g.interactables.find((q) => q.label?.()?.includes(s)); near('biogénérateur').use(); step(0.1); ok(M.bio.t > 0, 'bio allumé'); const c0 = g.inv.count('cell'); near('cellule plasma').use(); ok(g.inv.count('cell') === c0 + 1, 'cellule');
+  P.energy = 10; P.teleport(new V(M.charger.x * 2, 1.2, M.charger.z * 2 + 2)); step(1.5); ok(P.energy > 60, 'recharge ' + P.energy);
+  // foudre, dôme, tesla
+  F.stored = 100; ok(B.strike() === 'rod' && F.stored === 350, 'paratonnerre ' + F.stored); for (let i = 0; i < 30; i++) B.strike(); ok(M.rod.buf.volt > 4, 'éclats'); near('Récupérer').use(); ok(g.inv.count('volt') > 64, 'éclats récoltés');
+  F.stored = F.capacity; const v = B.machineTargets(), hp = M.solar.hp; v.find((t) => t.pos.distanceTo(new V(M.solar.x * 2, 1.5, M.solar.z * 2)) < 1.5).hurt(20, 'bolt', new V(0, 2, 0), new V(0, 0, 1)); ok(M.solar.hp === hp && F.stored < F.capacity, 'dôme');
+  const e = g.spawn('drone', new V(M.tesla.x * 2, 6, M.tesla.z * 2 - 6), null); e.update = () => {}; step(6); ok(!e.alive, 'tour Tesla ' + e.hp);
+  // interrupteur, relais
+  F.off.add('singularity'); step(0.1); ok(F.supply < 90, 'coupé'); F.off.clear(); const r = near('bouée-relais'); r.use(); ok(g.relays.done.size === 1 && g.relays.power === 4, 'relais'); step(0.2); ok(F.env.extra === 4, 'courant du relais'); for (const q of g.enemies) q.dispose(); g.enemies = [];
+  // projecteur d'arcs
+  g.craft('arc'); ok(g.weapons.owned.has('arc'), 'arme fabriquée'); P.teleport(new V(4, 1.2, 5)); step(0.6); tap('Digit6'); step(1); ok(g.weapons.current === 'arc', 'en main'); P.energy = 100;
+  const foe = (k, x, z) => { const q = g.spawn(k, new V(x, 2.6, z), null); q.update = () => {}; q.state = 'attack'; return q; }, a = foe('drone', 4, 0), b = foe('drone', 7, -1), b0 = b.hp; aim(a.pos); g.input.buttons = 1; step(2, () => { aim(a.pos); return !a.alive; }); g.input.buttons = 0; ok(!a.alive && b.hp < b0 && P.energy < 95, 'arcs en chaîne ' + [a.hp, b.hp, P.energy]); step(4); b.dispose(); g.enemies = [];
+  // améliorations
+  for (const u of ['cap', 'dyn', 'shield', 'dash', 'sonar']) { Object.assign(g.inv.items, all); g.craft(u); ok(g.upgrades[u] === 1, u); } ok(P.maxEnergy === 125, 'énergie max'); P.invul = false; P.hp = 100; P.energy = 100; P.damage(20, new V(0, 1, 0)); ok(P.hp > 80 && P.energy < 100, 'bouclier ' + P.hp); P.damage(0); P.invul = true;
+  const eel = g.spawn('eel', new V(16, -8, 14), null); P.teleport(new V(16, -8, 20)); P.energy = 125; eel.provoke(); P.invul = false; P.hp = P.maxHp; step(14, () => P.energy < 100); ok(P.energy < 100, 'l’anguille vide l’énergie'); P.invul = true; P.hp = 100; eel.dispose(); g.enemies = [];
+  // contrat, phare
+  F.stored = 1e9; step(0.05); g.contracts[0] = { kind: 'energy', n: 400, from: 0, reward: { data: 2 }, who: 'Test' }; const s0 = F.stored; g.claim(0); ok(F.stored <= s0 - 399 && g.stats.contracts === 1, 'contrat d’énergie');
+  P.teleport(new V(4, 1.2, 5)); F.env.extra = 0; for (const q of [49990, 99990, 149999]) { M.beacon.t = q; g.enemies = []; F.stored = 1e9; step(1.5); if (q < 1e5) ok(g.enemies.length >= 8, 'raid du phare ' + g.enemies.length); for (const o of g.enemies) o.dispose(); g.enemies = []; } ok(g.flags.has('beacon'), 'phare allumé');
+  g.save(); return { kw: +F.supply.toFixed(1), kj: Math.round(F.stored) };
+});
 scenarios.rendu = async (p) => { await p.evaluate(() => { start(); step(0.5); g.render(0.016); g.player.teleport(new V(16, -8, 14)); step(0.3); g.render(0.016); }); return 'ok'; };
 
 const want = process.argv.slice(2), names = want.length ? want : Object.keys(scenarios);

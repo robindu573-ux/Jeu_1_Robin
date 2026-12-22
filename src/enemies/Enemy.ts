@@ -5,11 +5,11 @@ import { assembly, model, ownMaterial } from '../core/Assets';
 import { angleDiff, clamp, damp } from '../core/util';
 import type { ItemId } from '../items';
 
-export type EnemyKind = 'drone' | 'angler' | 'crawler' | 'stalker' | 'warden' | 'sentinel' | 'leviathan' | 'titan';
-type Shape = 'drone' | 'sentinel' | 'angler' | 'crawler';
+export type EnemyKind = 'drone' | 'angler' | 'crawler' | 'stalker' | 'warden' | 'sentinel' | 'leviathan' | 'titan' | 'eel' | 'voltdrone' | 'tempest' | 'empress';
+type Shape = 'drone' | 'sentinel' | 'angler' | 'crawler' | 'eel';
 /** Renforcement selon le site, le palier et la corruption. */
 export interface Threat { hp: number; dmg: number; }
-interface Conf { shape: Shape; tint?: number; name: string; hp: number; r: number; speed: number; detect: number; dmg: number; move: 'fly' | 'swim' | 'walk'; scale: number; keep: number; loot: [ItemId, number][]; boss?: boolean; }
+interface Conf { shape: Shape; tint?: number; name: string; hp: number; r: number; speed: number; detect: number; dmg: number; move: 'fly' | 'swim' | 'walk'; scale: number; keep: number; loot: [ItemId, number][]; boss?: boolean; /** Énergie arrachée au joueur à chaque morsure ou tir. */ volt?: number; }
 export const CONF: Record<EnemyKind, Conf> = {
   drone: { shape: 'drone', name: 'Drone corrompu', hp: 46, r: 0.5, speed: 3.6, detect: 17, dmg: 7, move: 'fly', scale: 1, keep: 6, loot: [['scrap', 0.7], ['gear', 0.4], ['cell', 0.35], ['data', 0.08]] },
   angler: { shape: 'angler', name: 'Baudroie abyssale', hp: 62, r: 0.62, speed: 3.9, detect: 13, dmg: 15, move: 'swim', scale: 1, keep: 0, loot: [['rarefish', 0.35], ['crystal', 0.4], ['fish', 0.6]] },
@@ -19,6 +19,10 @@ export const CONF: Record<EnemyKind, Conf> = {
   sentinel: { shape: 'sentinel', name: 'SENTINELLE HADAL', hp: 620, r: 1.35, speed: 3.0, detect: 40, dmg: 11, move: 'fly', scale: 1, keep: 9, loot: [['circuit', 1], ['circuit', 1], ['gear', 1]], boss: true },
   leviathan: { shape: 'angler', tint: 0x9a5a62, name: 'LÉVIATHAN', hp: 720, r: 1.75, speed: 5.2, detect: 40, dmg: 26, move: 'swim', scale: 2.8, keep: 0, loot: [['rarefish', 1], ['crystal', 1], ['crystal', 1]], boss: true },
   titan: { shape: 'sentinel', tint: 0x7a4a9a, name: 'CŒUR DU NEXUS', hp: 1050, r: 1.9, speed: 3.2, detect: 45, dmg: 13, move: 'fly', scale: 1.4, keep: 10, loot: [['core', 1], ['relic', 1], ['alloy', 1]], boss: true },
+  eel: { shape: 'eel', volt: 30, name: 'Anguille voltaïque', hp: 95, r: 0.6, speed: 5.4, detect: 15, dmg: 14, move: 'swim', scale: 1, keep: 0, loot: [['volt', 0.55], ['rarefish', 0.3], ['crystal', 0.25]] },
+  voltdrone: { shape: 'drone', tint: 0xe0a020, volt: 18, name: 'Drone voltaïque', hp: 85, r: 0.5, speed: 4.4, detect: 19, dmg: 9, move: 'fly', scale: 1.15, keep: 7, loot: [['volt', 0.35], ['coil', 0.3], ['cell', 0.5], ['data', 0.2]] },
+  tempest: { shape: 'sentinel', tint: 0xe0a020, volt: 14, name: 'DYNAMO PRIME', hp: 1250, r: 1.9, speed: 3.6, detect: 45, dmg: 13, move: 'fly', scale: 1.4, keep: 10, loot: [['core', 1], ['volt', 1], ['volt', 1], ['supercell', 1]], boss: true },
+  empress: { shape: 'eel', tint: 0xb070d0, volt: 35, name: 'IMPÉRATRICE DES ORAGES', hp: 1500, r: 1.7, speed: 6.2, detect: 45, dmg: 24, move: 'swim', scale: 2.7, keep: 0, loot: [['core', 1], ['volt', 1], ['volt', 1], ['relic', 1]], boss: true },
 };
 type State = 'patrol' | 'alert' | 'attack' | 'search' | 'dead';
 /** Fournit les points de passage (donjon) ; null = ligne droite. */
@@ -37,7 +41,7 @@ export class Enemy implements Target {
   nav: Nav | null = null;
   wander = 4;
   onDeath = () => {};
-  private g3 = new THREE.Group(); private parts: Record<string, THREE.Object3D> = {}; private legs: THREE.Object3D[] = [];
+  private g3 = new THREE.Group(); private parts: Record<string, THREE.Object3D> = {}; private legs: THREE.Object3D[] = []; private segs: THREE.Object3D[] = [];
   private goal = new THREE.Vector3(); private last = new THREE.Vector3(); private yaw = Math.random() * 6; private pitch = 0;
   private t = 0; private st = 0; private cd = 1.2; private flash = 0; private phase = Math.random() * 9; private lunge = 0; private burst = 0; private burstT = 0; private special = 5; private minions = 0; private losT = 0; private sees = false; private stuckT = 0;
   private skin: THREE.MeshStandardMaterial;
@@ -53,6 +57,9 @@ export class Enemy implements Target {
     else if (sh === 'crawler') {
       G.add(assembly('crawler_body', 'crawler_detail'));
       for (let i = 0; i < 6; i++) { const l = model('crawler_leg'), s = i % 2 ? 1 : -1; l.position.set(s * 0.32, -0.02, (Math.floor(i / 2) - 1) * 0.32); l.userData.y = (s > 0 ? 0 : Math.PI) + (Math.floor(i / 2) - 1) * -0.45 * s; l.rotation.y = l.userData.y; G.add(l); this.legs.push(l); }
+    } else if (sh === 'eel') {
+      G.add(model('eel_head'));
+      for (let i = 0; i < 8; i++) { const q = model('eel_seg'); q.scale.setScalar(1.05 - i * 0.1); G.add(q); this.segs.push(q); }
     } else {
       G.add(assembly('angler_body', 'angler_detail'));
       const j = (this.parts.jaw = assembly('angler_jaw', 'angler_teeth')); j.position.set(0, -0.1, -0.35);
@@ -124,7 +131,7 @@ export class Enemy implements Target {
     const m = this.c.boss ? 1.3 : 0.55, d = at.clone().sub(this.pos).normalize();
     const p = this.pos.clone().addScaledVector(d, m);
     d.x += (Math.random() - 0.5) * spread; d.y += (Math.random() - 0.5) * spread; d.z += (Math.random() - 0.5) * spread;
-    this.g.combat.fire('bolt', p, d.normalize(), speed, this.c.dmg, true);
+    this.g.combat.fire(this.c.volt ? 'shock' : 'bolt', p, d.normalize(), speed, this.c.dmg, true);
     this.g.audio.play('bolt', this.g.falloff(p));
   }
 
@@ -197,18 +204,18 @@ export class Enemy implements Target {
       if (this.sees && this.cd <= 0 && dist < c.detect * 1.4) { this.burst = c.boss ? 5 : this.kind === 'warden' ? 4 : 2; this.burstT = 0; this.cd = (c.boss ? 2.3 : 1.9) / rage + Math.random() * 0.5; }
       if (this.burst > 0 && (this.burstT -= dt) <= 0) { this.burst--; this.burstT = 0.13; this.shoot(target, c.boss ? 0.07 : 0.05); }
       if (c.boss && (this.special -= dt * rage) <= 0) {
-        this.special = this.kind === 'titan' ? 5.5 : 7.5;
-        const n = this.kind === 'titan' ? 20 : 14; // salve en anneau
+        const big = this.kind === 'titan' || this.kind === 'tempest'; this.special = big ? 5.5 : 7.5;
+        const n = big ? 20 : 14; // salve en anneau
         for (let i = 0; i < n; i++) { const a = (i / n) * 6.283; g.combat.fire('bolt', this.pos.clone(), new THREE.Vector3(Math.cos(a), -0.09, Math.sin(a)).normalize(), 9, c.dmg, true); }
         g.audio.play('alert');
-        if (this.hpFrac < 0.55 && this.minions < 3) { this.minions++; g.spawn(this.kind === 'titan' ? 'warden' : 'drone', this.pos.clone().add(new THREE.Vector3(0, 0.6, 1.8)), this.nav).provoke(); }
+        if (this.hpFrac < 0.55 && this.minions < 3) { this.minions++; g.spawn(this.kind === 'titan' ? 'warden' : this.kind === 'tempest' ? 'voltdrone' : 'drone', this.pos.clone().add(new THREE.Vector3(0, 0.6, 1.8)), this.nav).provoke(); }
       }
       return;
     }
     // corps-à-corps : approche, puis bond
     const reach = this.radius + 0.75;
     if (this.lunge > 0) {
-      if (dist < reach + 0.35 && !g.player.invul) { g.player.damage(c.dmg, this.pos); this.lunge = 0; this.vel.multiplyScalar(-0.35); g.audio.play('stab'); }
+      if (dist < reach + 0.35 && !g.player.invul) { g.player.damage(c.dmg, this.pos); if (c.volt) { g.player.shock(c.volt); g.combat.arc(this.pos, g.player.target.pos, 0.16, 0.02); } this.lunge = 0; this.vel.multiplyScalar(-0.35); g.audio.play('stab'); }
       return;
     }
     if (this.cd > 0 && this.cd < 0.9 && dist < 5) { this.steer(target, c.speed * 0.5, dt, 3.2 + this.radius); return; }
@@ -219,7 +226,7 @@ export class Enemy implements Target {
       this.lunge = 0.6; this.cd = (c.boss ? 2.1 : 1.7) / rage + Math.random() * 0.6;
       g.audio.play('roar', g.falloff(this.pos) * (c.boss ? 1 : 0.4));
     }
-    if (this.kind === 'leviathan' && (this.special -= dt * rage) <= 0 && this.sees) { this.special = 6; for (let i = 0; i < 7; i++) this.shoot(target, 0.45, 11); }
+    if ((this.kind === 'leviathan' || this.kind === 'empress') && (this.special -= dt * rage) <= 0 && this.sees) { this.special = 6; for (let i = 0; i < 7; i++) this.shoot(target, 0.45, 11); }
   }
   provoke() { this.awake = true; this.last.copy(this.g.player.eye); this.set('attack'); return this; }
 
@@ -233,6 +240,13 @@ export class Enemy implements Target {
       this.parts.tail.rotation.y = Math.sin(t * (3 + sp * 1.4)) * 0.45; G.rotation.y += Math.sin(t * (3 + sp * 1.4) + 1.5) * 0.07;
       this.parts.jaw.rotation.x = -(this.lunge > 0 ? 0.75 : this.state === 'attack' ? 0.3 + Math.sin(t * 5) * 0.1 : 0.1 + Math.sin(t) * 0.05);
     }
+    // corps d'anguille : une onde court de la tête à la queue
+    let sx = 0, sy = 0, z = 0.34;
+    for (let i = 0; i < this.segs.length; i++) {
+      const q = this.segs[i], a = Math.sin(t * (3 + sp * 0.9) - i * 0.75) * (0.12 + i * 0.05), b = Math.sin(t * 1.4 - i * 0.6) * 0.05 * i;
+      sx += (a - sx) * 0.7; sy += (b - sy) * 0.6; q.position.set(sx, sy, z); z += 0.34 * (1 - i * 0.1); q.rotation.y = -Math.cos(t * (3 + sp * 0.9) - i * 0.75) * 0.35;
+    }
+    if (this.segs.length && Math.random() < dt * (this.state === 'attack' ? 5 : 1.2)) { const i = Math.floor(Math.random() * 6), v = (k: number) => this.segs[k].getWorldPosition(new THREE.Vector3()); this.g.combat.arc(v(i), v(i + 2), 0.12, 0.012 * this.c.scale); }
     for (let i = 0; i < this.legs.length; i++) {
       const l = this.legs[i], p = t * (4 + sp * 3) + (i % 2 ? 0 : Math.PI) + Math.floor(i / 2) * 2.1, k = Math.min(1, sp * 0.5) + 0.08;
       l.rotation.y = l.userData.y + Math.sin(p) * 0.35 * k; l.rotation.z = Math.max(0, Math.cos(p)) * 0.4 * k;

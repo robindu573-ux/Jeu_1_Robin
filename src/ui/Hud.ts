@@ -1,8 +1,9 @@
 import type { Game } from '../Game';
-import { BUILD } from '../base/Base';
+import { BUILD, BUILD_CATS } from '../base/Base';
+import { BEACON, STORE, type MachineType } from '../base/factory';
 import { entries, itemIcon, ITEMS, type Inventory, type ItemId, type Stock } from '../items';
 import { contractHave, MAX_TIER, RECIPES, recipeCost, recipeTier, TIERS, type Category, type Recipe } from '../progress';
-import { SITES, siteName } from '../world/layout';
+import { RELAYS, SITES, siteName } from '../world/layout';
 import { ico, iconSheet } from './icons';
 import { WEAPONS } from '../player/Weapons';
 import { clamp } from '../core/util';
@@ -11,8 +12,9 @@ import { clamp } from '../core/util';
 const cost = (c: Stock, inv: Inventory) => `<span class="chips">${entries(c).map(([k, n]) => `<span class="chip ${inv.count(k) >= n ? '' : 'no'}" data-item="${k}" title="${ITEMS[k].name}">${ico(itemIcon(k))}<span>${Math.min(inv.count(k), 9999)}<small>/${n}</small></span></span>`).join('')}</span>`;
 const give = (c: Stock) => `<span class="chips">${entries(c).map(([k, n]) => `<span class="chip" data-item="${k}" title="${ITEMS[k].name}">${ico(itemIcon(k))}<span>×${n}</span></span>`).join('')}</span>`;
 const buildIcon = (id: string) => (id === 'tile' ? 'tile' : 'm_' + id);
-type Tab = 'craft' | 'research' | 'jobs';
-const CATS: Category[] = ['Équipement', 'Armes', 'Consommables', 'Composants', 'Bateau'];
+const kw = (v: number) => (Math.round(v * 10) / 10).toString().replace('.', ',').replace('-', '−');
+type Tab = 'craft' | 'research' | 'jobs' | 'power';
+const CATS: Category[] = ['Équipement', 'Énergie', 'Armes', 'Consommables', 'Composants', 'Bateau'];
 interface FishInfo { state: string; depth: number; max: number; tension: number; zone: string; name?: string; luck: number; }
 
 export class Hud {
@@ -82,13 +84,15 @@ export class Hud {
     if (key === this.buildKey) return; this.buildKey = key;
     const locked = b.tier > this.g.tier;
     this.e.build.innerHTML = `<div class="sel ${locked ? 'lock' : ''}">${ico(buildIcon(b.id), 'xl')}<div><strong>${b.name}</strong>${b.kw ? `<em class="${b.kw > 0 ? 'plus' : ''}">${b.kw > 0 ? '+' : '−'}${('' + Math.abs(b.kw)).replace('.', ',')} kW</em>` : ''}<p>${b.desc}</p>${locked ? `<p class="need">Se débloque au palier ${b.tier} : ${TIERS[b.tier - 1].name}</p>` : cost(b.cost, inv)}</div></div>
-      <div class="l">${BUILD.map((x, i) => `<span class="${i === sel ? 'on' : ''} ${x.tier > this.g.tier ? 'lock' : ''}">${ico(buildIcon(x.id))}${x.tier > this.g.tier ? `<b>P${x.tier}</b>` : i < 9 ? `<b>${i + 1}</b>` : ''}</span>`).join('')}</div>
-      <div class="help"><kbd>Molette</kbd> choisir · <kbd>R</kbd> tourner · <kbd>Clic</kbd> poser · <kbd>X</kbd> démonter · <kbd>B</kbd> fermer</div>`;
+      <div class="cats"><kbd>T</kbd>${BUILD_CATS.map((c) => `<span class="${c === b.cat ? 'on' : ''}">${c}</span>`).join('')}</div>
+      <div class="l">${BUILD.filter((x) => x.cat === b.cat).map((x, i) => `<span class="${x === b ? 'on' : ''} ${x.tier > this.g.tier ? 'lock' : ''}">${ico(buildIcon(x.id))}${x.tier > this.g.tier ? `<b>P${x.tier}</b>` : i < 9 ? `<b>${i + 1}</b>` : ''}</span>`).join('')}</div>
+      <div class="help"><kbd>Molette</kbd> choisir · <kbd>T</kbd> catégorie · <kbd>R</kbd> tourner · <kbd>Clic</kbd> poser · <kbd>X</kbd> démonter · <kbd>B</kbd> fermer</div>`;
   }
 
   // ------------------------------------------------------------------ panneau Tab : soute, fabrication, recherche, contrats
   openInventory(tab?: Tab) { if (tab) this.tab = tab; this.unlocked = 0; this.blocking = true; this.g.input.release(); this.e.inv.classList.add('on'); this.drawInv(true); }
-  closeInventory() { if (!this.blocking) return; this.blocking = false; this.e.inv.classList.remove('on'); void this.g.input.capture(); }
+  /** silent : sans reprendre la souris (on passe à un autre menu). */
+  closeInventory(silent = false) { if (!this.blocking) return; this.blocking = false; this.e.inv.classList.remove('on'); if (!silent) void this.g.input.capture(); }
   /** Un seul écouteur délégué : le contenu est redessiné quand la soute change. */
   private bindInv() {
     const p = this.e.inv, g = this.g;
@@ -103,6 +107,7 @@ export class Hud {
       if (d.use) g.consume(d.use as ItemId);
       if (d.claim) g.claim(+d.claim);
       if (d.swap) g.swapContract(+d.swap);
+      if (d.power) { const o = g.base.factory.off, k = d.power as MachineType; if (!o.delete(k)) o.add(k); g.audio.play('click'); }
       if ('research' in d && g.research()) this.unlocked = g.tier;
       this.drawInv(!!d.tab);
     });
@@ -137,12 +142,27 @@ export class Hud {
         ${done ? '' : `<div class="row">${cost(t.cost, g.inv)}${next ? `<button class="main" data-research ${g.canResearch() ? '' : 'disabled'}>Débloquer le palier ${n}</button>` : ''}</div>${t.site ? `<p class="${won ? 'ok' : 'need'}">${won ? 'Réacteur sécurisé' : 'Réacteur à sécuriser'} : ${siteName(t.site)}</p>` : ''}`}</div></div>`;
     }).join('')}`;
   }
+  /** Tableau électrique : bilan, réserve, interrupteurs, relais, phare. */
+  private power() {
+    const g = this.g, f = g.base.factory, n = new Map<MachineType, number>(); for (const m of f.grid.values()) n.set(m.type, (n.get(m.type) ?? 0) + 1);
+    const rows = (plus: boolean) => BUILD.filter((b) => b.id !== 'tile' && n.has(b.id as MachineType) && (plus ? b.kw > 0 : b.kw < 0)).map((b) => {
+      const id = b.id as MachineType, off = f.off.has(id), v = f.flow[id] ?? 0;
+      return `<div class="pw ${off ? 'off' : ''}">${ico(buildIcon(id), 'lg')}<div><strong>${b.name}</strong><em>×${n.get(id)}</em></div><b class="${plus ? 'plus' : ''}">${off ? 'coupé' : `${v > 0 ? '+' : ''}${kw(v)} kW`}</b><button data-power="${id}" aria-pressed="${!off}">${off ? 'Allumer' : 'Couper'}</button></div>`;
+    }).join('');
+    const fill = f.capacity ? f.stored / f.capacity : 0, bal = f.supply - f.demand, left = f.net < -0.05 ? `vide dans ${Math.ceil(f.stored / -f.net)} s` : f.net > 0.05 ? `pleine dans ${Math.ceil((f.capacity - f.stored) / f.net)} s` : '', bc = g.base.beacon, done = g.relays.done.size;
+    return `<div class="gauges"><div><span>Production</span><b class="plus">${kw(f.supply)} kW</b></div><div><span>Consommation</span><b>${kw(f.demand)} kW</b></div><div><span>Bilan</span><b class="${bal >= 0 ? 'plus' : 'minus'}">${bal > 0 ? '+' : ''}${kw(bal)} kW</b></div><div><span>Cadence des machines</span><b class="${f.ratio < 0.99 ? 'minus' : ''}">${Math.round(f.ratio * 100)} %</b></div></div>
+      <div class="card pwc">${ico('m_accu', 'xl')}<div class="tx"><strong>Réserve</strong><em>${left}</em><div class="prog"><b style="transform:scaleX(${fill})"></b><span>${Math.floor(f.stored)} / ${f.capacity} kJ</span></div><p>${f.capacity ? `Chaque accumulateur ajoute ${STORE.accu} kJ. Les tours Tesla, le dôme et la borne puisent dedans.` : 'Aucun accumulateur : le surplus est perdu. Construisez-en un avec [B], catégorie Énergie.'}</p></div></div>
+      ${bc ? `<div class="card pwc can">${ico('m_beacon', 'xl')}<div class="tx"><strong>Phare Hadal</strong><em>${bc.t >= BEACON ? 'allumé' : f.flow.beacon ? `absorbe ${kw(-f.flow.beacon)} kW` : 'se charge dès que la réserve est pleine'}</em><div class="prog"><b style="transform:scaleX(${bc.t / BEACON})"></b><span>${kw(bc.t / 1000)} / ${BEACON / 1000} MJ</span></div></div></div>` : ''}
+      <div class="cols"><div><h3>Production</h3>${rows(true) || '<p class="lead">Rien ne produit.</p>'}</div><div><h3>Consommation</h3>${rows(false) || '<p class="lead">Rien ne consomme.</p>'}</div></div>
+      <h3>Bouées-relais : ${done}/${RELAYS.length} en ligne, +${g.relays.power} kW</h3><p class="lead">Réparez-les en mer (carrés bleus au sonar) : elles envoient leur courant à la base. Le réseau complet ajoute 30 kW.</p>
+      <div class="rels">${RELAYS.map((r) => { const ok = g.relays.done.has(r.id), lock = r.tier > g.tier; return `<div class="rel ${ok ? 'on' : lock ? 'lock' : ''}">${ico('relay', 'lg')}<span><strong>Relais ${r.id + 1}</strong><br>${ok ? `+${r.kw} kW` : lock ? `Palier ${r.tier}` : `${Math.round(Math.hypot(r.x - g.player.pos.x, r.z - g.player.pos.z))} m · +${r.kw} kW`}</span></div>`; }).join('')}</div>`;
+  }
   private jobs() {
     const g = this.g;
     return `<p class="lead">Des équipages vous paient en fragments de données et en matériel rare. Trois contrats à la fois, sans limite de temps. Honorés : ${g.stats.contracts}.</p>${g.contracts.map((c, i) => {
-      const h = contractHave(c, g.stats, (k) => g.inv.count(k)), ic = c.item ? itemIcon(c.item) : { kills: 'drone', caught: 'hook', cleared: 'site_wreck' }[c.kind as string]!;
-      const t = c.item ? `Livrer ${c.n} × ${ITEMS[c.item].name}` : { kills: `Abattre ${c.n} ennemis`, caught: `Remonter ${c.n} prises au treuil`, cleared: 'Sécuriser un réacteur, même déjà visité' }[c.kind as string];
-      return `<div class="card job ${h >= c.n ? 'can' : ''}">${ico(ic, 'xl')}<div class="tx"><strong>${t}</strong><em>${c.who}</em><div class="prog"><b style="transform:scaleX(${h / c.n})"></b><span>${h} / ${c.n}</span></div><div class="row"><span class="rw">Récompense ${give(c.reward)}</span><span class="act"><button data-swap="${i}">Remplacer</button><button class="main" data-claim="${i}" ${h >= c.n ? '' : 'disabled'}>${c.item ? 'Livrer' : 'Encaisser'}</button></span></div></div></div>`;
+      const h = contractHave(c, g.stats, (k) => g.inv.count(k), g.base.factory.stored), ic = c.item ? itemIcon(c.item) : { kills: 'drone', caught: 'hook', cleared: 'site_wreck', energy: 'm_accu' }[c.kind as string]!;
+      const t = c.item ? `Livrer ${c.n} × ${ITEMS[c.item].name}` : { kills: `Abattre ${c.n} ennemis`, caught: `Remonter ${c.n} prises au treuil`, cleared: 'Sécuriser un réacteur, même déjà visité', energy: `Fournir ${c.n} kJ depuis vos accumulateurs` }[c.kind as string];
+      return `<div class="card job ${h >= c.n ? 'can' : ''}">${ico(ic, 'xl')}<div class="tx"><strong>${t}</strong><em>${c.who}</em><div class="prog"><b style="transform:scaleX(${h / c.n})"></b><span>${h} / ${c.n}</span></div><div class="row"><span class="rw">Récompense ${give(c.reward)}</span><span class="act"><button data-swap="${i}">Remplacer</button><button class="main" data-claim="${i}" ${h >= c.n ? '' : 'disabled'}>${c.item || c.kind === 'energy' ? 'Livrer' : 'Encaisser'}</button></span></div></div></div>`;
     }).join('')}`;
   }
   private drawInv(top = false) {
@@ -154,28 +174,33 @@ export class Hud {
       return;
     }
     const ready = g.contracts.filter((c) => g.contractDone(c)).length, order = Object.keys(ITEMS);
-    const body = this.tab === 'craft' ? [...CATS].sort((a, b) => this.rank(a) - this.rank(b)).map((c) => `<h3>${c}</h3><div class="cards">${RECIPES.filter((r) => r.cat === c).sort((a, b) => this.order(a) - this.order(b)).map((r) => this.card(r)).join('')}</div>`).join('') : this.tab === 'research' ? this.research() : this.jobs();
+    const body = this.tab === 'craft' ? [...CATS].sort((a, b) => this.rank(a) - this.rank(b)).map((c) => `<h3>${c}</h3><div class="cards">${RECIPES.filter((r) => r.cat === c).sort((a, b) => this.order(a) - this.order(b)).map((r) => this.card(r)).join('')}</div>`).join('') : this.tab === 'research' ? this.research() : this.tab === 'power' ? this.power() : this.jobs();
     this.e.inv.innerHTML = `<div class="inv"><section class="hold"><h2>Soute</h2><div class="slots">${own.sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0])).map(([k, n]) => (ITEMS[k].use ? `<button class="slot" data-use="${k}" data-item="${k}" title="Utiliser ${ITEMS[k].use}">` : `<div class="slot" data-item="${k}">`) + `${ico(itemIcon(k))}<b>${n}</b><span>${ITEMS[k].name}</span>${ITEMS[k].use ? `<em>${ITEMS[k].use}</em></button>` : '</div>'}`).join('') || '<p class="lead">Vide. Les débris flottants autour de la base sont un bon début.</p>'}</div><div class="tip"><span>Survolez un objet pour savoir où le trouver.</span></div></section>
-      <section class="work"><nav>${([['craft', 'Fabrication', ''], ['research', 'Recherche', g.canResearch() ? '!' : `${g.tier}/${MAX_TIER}`], ['jobs', 'Contrats', ready ? '' + ready : '']] as const).map(([k, n, b]) => `<button data-tab="${k}" class="${this.tab === k ? 'on' : ''}">${n}${b ? `<small class="${b.includes('/') ? '' : 'hot'}">${b}</small>` : ''}</button>`).join('')}<button data-close class="x">Fermer (Tab)</button></nav><div class="body">${body}</div></section></div>`;
+      <section class="work"><nav>${([['craft', 'Fabrication', ''], ['research', 'Recherche', g.canResearch() ? '!' : `${g.tier}/${MAX_TIER}`], ['power', 'Énergie', g.base.factory.ratio < 0.99 ? '!' : ''], ['jobs', 'Contrats', ready ? '' + ready : '']] as const).map(([k, n, b]) => `<button data-tab="${k}" class="${this.tab === k ? 'on' : ''}">${n}${b ? `<small class="${b.includes('/') ? '' : 'hot'}">${b}</small>` : ''}</button>`).join('')}<button data-close class="x">Fermer (Tab)</button></nav><div class="body">${body}</div></section></div>`;
     const el = this.e.inv.querySelector<HTMLElement>('.body')!, nx = el.querySelector<HTMLElement>('.tier.next');
     if (!top) el.scrollTop = old; else if (nx && g.tier > 1) el.scrollTop = nx.offsetTop - el.offsetTop - 8;
   }
-  private stateKey() { const g = this.g; return JSON.stringify([g.inv.items, g.stats, g.tier]); }
+  private stateKey() { const g = this.g; const f = g.base.factory; return JSON.stringify([g.inv.items, g.stats, g.tier, this.tab === 'power' ? [Math.round(f.supply), Math.round(f.stored / 5), [...f.off], Math.round((g.base.beacon?.t ?? 0) / 100)] : 0, this.tab === 'jobs' ? Math.round(f.stored / 20) : 0]); }
 
-  menu(kind: 'start' | 'pause' | 'dead' | 'end' | null) {
+  menu(kind: 'start' | 'pause' | 'dead' | 'end' | 'light' | null, note = '') {
     const m = this.e.menu, g = this.g; m.classList.toggle('on', !!kind); this.e.hud.classList.toggle('on', !kind);
     if (!kind) return;
     const T = {
-      start: ['Deep<br>Drift', 'Une plateforme, un bateau, et six ruines qui dorment sous la houle. Récupérez, automatisez, plongez.'],
+      start: ['Deep<br>Drift', 'Une plateforme, un bateau, et huit ruines qui dorment sous la houle. Récupérez, automatisez, plongez.'],
       pause: ['Pause', 'La mer attend.'],
       dead: ['Perdu<br>en mer', 'Le courant vous a ramené à la base. Un dixième de vos matériaux a coulé.'],
-      end: ['La mer<br>se calme', `Le Nexus s’est tu. ${g.stats.kills} créatures abattues, ${g.stats.caught} prises remontées, ${g.stats.built} constructions, ${g.stats.contracts} contrats. Les ruines, elles, se corrompent à nouveau : replongez, elles seront plus dures et mieux garnies.`],
+      end: ['La mer<br>se calme', `Le Nexus s’est tu. ${g.stats.kills} créatures abattues, ${g.stats.caught} prises remontées, ${g.stats.built} constructions, ${g.stats.contracts} contrats. Mais l’orage gronde : récoltez la foudre et débloquez le palier 8, une centrale s’est réveillée à l’est.`],
+      light: ['L’océan<br>rallumé', `Le phare Hadal perce la nuit. ${g.stats.kills} créatures abattues, ${g.stats.built} constructions, ${g.relays.done.size} relais en ligne. Les ruines se corrompent toujours : replongez, elles seront plus dures et mieux garnies.`],
     }[kind];
-    m.innerHTML = `<div><h1>${T[0]}</h1><p class="sub">${T[1]}${matchMedia('(pointer: coarse)').matches ? '<br><br>Ce jeu se joue au clavier et à la souris, sur ordinateur.' : ''}</p><div class="b"><button class="main" data-go>${{ start: g.hasSave ? 'Continuer' : 'Prendre la mer', pause: 'Reprendre', dead: 'Se réveiller à la base', end: 'Continuer' }[kind]}</button>${g.hasSave && kind !== 'dead' ? '<button data-new>Nouvelle partie</button>' : ''}</div>
+    m.innerHTML = `<div><h1>${T[0]}</h1><p class="sub">${T[1]}${matchMedia('(pointer: coarse)').matches ? '<br><br>Ce jeu se joue au clavier et à la souris, sur ordinateur.' : ''}</p><div class="b"><button class="main" data-go>${{ start: g.hasSave ? 'Continuer' : 'Prendre la mer', pause: 'Reprendre', dead: 'Se réveiller à la base', end: 'Continuer', light: 'Continuer' }[kind]}</button>${kind === 'start' ? (g.hasSave ? '<button data-new>Nouvelle partie</button>' : '') : '<button data-quit>Sauvegarder et retourner au menu</button>'}${kind === 'pause' ? '<button data-save>Sauvegarder</button>' : ''}</div><p class="note" data-note role="status">${note}</p>
       <div class="opts"><label for="q">Qualité</label><select id="q">${['Basse', 'Moyenne', 'Haute'].map((n, i) => `<option value="${i}" ${g.quality === i ? 'selected' : ''}>${n}</option>`).join('')}</select>
       <label for="v">Volume</label><input id="v" type="range" min="0" max="1" step=".05" value="${g.volume}"><label for="s">Sensibilité</label><input id="s" type="range" min=".0006" max=".005" step=".0001" value="${g.player?.sens ?? 0.0021}"></div>
-      <div class="keys">${[['ZQSD / WASD', 'se déplacer, piloter'], ['Souris', 'viser · clic : tirer · clic droit : épauler'], ['Espace / C', 'sauter, monter / descendre'], ['Maj', 'courir, nager vite, moteur à fond'], ['E', 'interagir'], ['R', 'recharger'], ['1 à 5 / molette', 'changer d’arme'], ['F', 'lampe torche'], ['B', 'construire'], ['Tab', 'soute, fabrication, recherche, contrats'], ['G', 'changer la recette d’un assembleur'], ['V', 'sonar'], ['H', 'se soigner']].map(([k, d]) => `<span><kbd>${k}</kbd></span><span>${d}</span>`).join('')}</div></div>`;
+      <div class="keys">${([['ZQSD / WASD', 'se déplacer, piloter'], ['Souris', 'viser · clic : tirer · clic droit : épauler'], ['Espace / C', 'sauter, monter / descendre'], ['Maj', 'courir, nager vite, moteur à fond'], ['E', 'interagir'], ['R', 'recharger'], ['1 à 6 / molette', 'changer d’arme'], ['F', 'lampe torche'], ['B', 'construire · T : catégorie'], ['Tab', 'soute, fabrication, recherche, énergie, contrats'], ['G', 'changer la recette d’un assembleur'], ['V', 'sonar'], ['H', 'se soigner']]).map(([k, d]) => `<div><kbd>${k}</kbd><span>${d}</span></div>`).join('')}</div></div>`;
     m.querySelector<HTMLElement>('[data-go]')!.onclick = () => g.resume();
+    const FAIL = 'Ce navigateur refuse d’enregistrer : la partie sera perdue si vous fermez la page.', say = m.querySelector<HTMLElement>('[data-note]')!;
+    const sv = m.querySelector<HTMLElement>('[data-save]'), qt = m.querySelector<HTMLElement>('[data-quit]');
+    if (sv) sv.onclick = () => { const ok = g.save(); say.textContent = ok ? `Partie sauvegardée${g.dungeon ? ' : vous reprendrez devant le sas' : ''}.` : FAIL; };
+    if (qt) qt.onclick = () => { const ok = g.toMenu(); this.e.menu.querySelector('[data-note]')!.textContent = ok ? 'Partie sauvegardée.' : FAIL; };
     const n = m.querySelector<HTMLElement>('[data-new]');
     if (n) n.onclick = () => { if (n.dataset.sure) g.newGame(); else { n.dataset.sure = '1'; n.textContent = 'Effacer la sauvegarde ?'; } };
     m.querySelector<HTMLSelectElement>('#q')!.onchange = (e) => g.setQuality(+(e.target as HTMLSelectElement).value);
@@ -189,14 +214,14 @@ export class Hud {
     this.hitA = Math.max(0, this.hitA - dt * 5); this.dirA = Math.max(0, this.dirA - dt * 1.4); this.e.hit.style.opacity = '' + this.hitA; this.e.dir.style.opacity = '' + this.dirA;
     this.e.cross.style.opacity = p.aim > 0.5 && w.current === 'harpoon' ? '0' : '.85';
     const bar = (k: string, v: number, m: number, low: number) => { this.e[k + 'b'].style.transform = `scaleX(${clamp(v / m, 0, 1)})`; this.txt(k + 't', '' + Math.ceil(v)); this.e[k].classList.toggle('low', v / m < low); };
-    bar('hp', p.hp, p.maxHp, 0.25); bar('o2', p.o2, p.maxO2, 0.25); bar('en', p.energy, 100, 0.1);
+    bar('hp', p.hp, p.maxHp, 0.25); bar('o2', p.o2, p.maxO2, 0.25); bar('en', p.energy, p.maxEnergy, 0.1);
     if (this.blocking && !this.held && !this.unlocked && this.stateKey() !== this.invKey) this.drawInv();
     this.txt('wname', d.name); this.txt('wpic', ico(d.icon));
-    this.txt('ammo', d.ammo ? `${w.mag[w.current]}<small> / ${g.inv.count(d.ammo)}</small>` : '<small>Corps à corps</small>');
+    this.txt('ammo', d.ammo ? `${w.mag[w.current]}<small> / ${g.inv.count(d.ammo)}</small>` : w.current === 'arc' ? `${Math.floor(p.energy)}<small> énergie</small>` : '<small>Corps à corps</small>');
     this.e.rel.style.transform = `scaleX(${w.reloading > 0 ? 1 - w.reloading / d.reload : 0})`;
     const h = Math.floor(g.sky.hour), mn = Math.floor((g.sky.hour % 1) * 6) * 10;
     this.txt('clock', `${('' + h).padStart(2, '0')}:${('' + mn).padStart(2, '0')}`);
-    this.txt('where', g.dungeon ? g.dungeon.site.name : p.headUnder ? `Profondeur ${Math.max(0, -p.eye.y).toFixed(0)} m` : g.sky.storm > 0.5 ? 'Tempête' : `Énergie base ${g.base.factory.supply} / ${g.base.factory.demand} kW`);
+    this.txt('where', g.dungeon ? g.dungeon.site.name : p.headUnder ? `Profondeur ${Math.max(0, -p.eye.y).toFixed(0)} m` : g.sky.storm > 0.5 ? 'Tempête' : `Énergie base ${kw(g.base.factory.supply)} / ${kw(g.base.factory.demand)} kW${g.base.factory.capacity ? ` · ${Math.floor(g.base.factory.stored)} kJ` : ''}`);
     this.txt('goal', g.goalText());
     const helm = p.seat === 'helm'; this.vis('helm', helm, 'flex');
     if (helm) { this.txt('kn', (Math.abs(g.boat.speed) * 1.94).toFixed(0)); this.txt('fond', Math.max(0, -g.terrain.height(g.boat.pos.x, g.boat.pos.z)).toFixed(0)); }
@@ -220,6 +245,8 @@ export class Hud {
       for (const s of g.fauna.schools) { const q = at(s.x, s.z); if (q) { c.fillStyle = 'rgba(120,230,215,.38)'; for (let i = 0; i < 5; i++) { c.beginPath(); c.arc(q[0] + Math.sin(i * 2.4 + t) * 7, q[1] + Math.cos(i * 1.7 + t) * 7, 2.4, 0, 7); c.fill(); } } }
       const b = at(0, 0, true)!; c.fillStyle = '#e9ecea'; c.fillRect(b[0] - 5, b[1] - 5, 10, 10);
       const o = at(g.boat.pos.x, g.boat.pos.z, true)!; if (p.seat !== 'helm') { c.strokeStyle = '#e9ecea'; c.lineWidth = 2.5; c.beginPath(); c.arc(o[0], o[1], 5, 0, 7); c.stroke(); }
+      for (const r of RELAYS) { if (r.tier > g.tier) continue; const q = at(r.x, r.z, true)!; c.fillStyle = g.relays.done.has(r.id) ? 'rgba(127,217,154,.7)' : '#58c9e0'; c.fillRect(q[0] - 4.5, q[1] - 4.5, 9, 9); }
+      if (g.ping > 0 && g.upgrades.sonar) for (const n of g.pickups.minerals()) { const q = at(n.p.x, n.p.z); if (q) { c.fillStyle = n.id === 'crystal' ? '#3cf0c8' : '#dfe6ee'; c.beginPath(); c.arc(q[0], q[1], 3.5, 0, 7); c.fill(); } }
       c.font = '600 19px "Arial Narrow",sans-serif'; c.textAlign = 'center';
       const used: number[][] = [];
       for (const s of [...SITES].sort((a, b) => Math.hypot(a.x - p.pos.x, a.z - p.pos.z) - Math.hypot(b.x - p.pos.x, b.z - p.pos.z))) { if (s.tier > g.tier) continue; const q = at(s.x, s.z, true)!; c.fillStyle = g.sites[s.id].won ? '#7fd99a' : '#f0a13a'; c.save(); c.translate(q[0], q[1]); c.rotate(Math.PI / 4); c.fillRect(-6, -6, 12, 12); c.restore(); let f = 0.82; while (f > 0.3 && used.some(([x, y]) => Math.abs(x - q[0] * f) < 38 && Math.abs(y - q[1] * f) < 20)) f -= 0.08; used.push([q[0] * f, q[1] * f]); c.fillText(Math.round(q[2]) + '', q[0] * f, q[1] * f + 6); }

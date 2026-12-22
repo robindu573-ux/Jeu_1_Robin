@@ -1,7 +1,7 @@
 """Génère tous les modèles 3D de Deep Drift (Blender headless via bpy).
 
 Convention : +Y Blender = avant = -Z three.js ; Z Blender = haut.
-Usage : python build_assets.py [boat weapons base dungeon creatures props sites gear]
+Usage : python build_assets.py [boat weapons base dungeon creatures props sites gear energy]
 """
 import math
 import os
@@ -41,17 +41,24 @@ def boat():
     T = [i / 18 for i in range(19)]
     secs = [hull_section(t, L, W, H, 17) for t in T]
     p.loft(secs, "paint_navy", double=.06)
-    p.loft([secs[0], [(x, y, H * .62) for x, y, z in secs[0]]], "paint_navy")
+    # tableau arrière : panneau épais, sinon ses faces sont invisibles d'un côté
+    p.loft([secs[0], [(x * .995, y, max(z, H * .92)) for x, y, z in secs[0]]], "paint_navy", double=.07)
     # ligne de flottaison et liston
     for side in (0, -1):
         p.tube([Vector(s[side]) + Vector((0, 0, .03)) for s in secs], .06, "wood", 8)
         p.tube([Vector(s[side]) * 1 + Vector((.02 if side else -.02, 0, -.3)) for s in secs[:-1]], .035, "rubber", 6)
     # pont
+    def inner(sec, z):  # demi-largeur de la coque à la hauteur z
+        half = sec[len(sec) // 2:]
+        for (x0, _, z0), (x1, _, z1) in zip(half, half[1:]):
+            if z0 <= z <= z1:
+                return x0 + (x1 - x0) * (z - z0) / max(1e-6, z1 - z0)
+        return half[-1][0] if z > half[-1][2] else 0
     deck = []
-    for t, s in zip(T, secs):
-        w = abs(s[0][0]) - .05
-        deck.append([(-max(w, .0), s[0][1], .42), (0, s[0][1], .43), (max(w, .0), s[0][1], .42)])
-    p.loft(deck, "wood")
+    for s in secs:
+        w = max(inner(s, .40) - .02, .004)
+        deck.append([(-w, s[0][1], .42), (0, s[0][1], .43), (w, s[0][1], .42)])
+    p.loft(deck, "wood", double=.05)
     # cabine : montants + parois basses, vitres sur le haut
     cx, y0, y1, z0, z1 = 1.05, -.2, 1.9, .42, 2.62
     for x in (-cx, cx):
@@ -1204,7 +1211,240 @@ def gear():
     export("gear")
 
 
-GROUPS = {"boat": boat, "weapons": weapons, "base": base, "dungeon": dungeon, "creatures": creatures, "props": props, "sites": sites, "gear": gear}
+# ============================================================ ÉNERGIE
+def bolt_sign(p, c, s=1.0, m="em_amber"):
+    """Éclair en relief sur la face avant (-Y)."""
+    x, y, z = c
+    p.box((x + .025 * s, y, z + .06 * s), (.045 * s, .012, .13 * s), m, bevel=0, rot=(0, 20, 0))
+    p.box((x, y, z), (.12 * s, .012, .035 * s), m, bevel=0)
+    p.box((x - .025 * s, y, z - .06 * s), (.045 * s, .012, .13 * s), m, bevel=0, rot=(0, 20, 0))
+
+
+def energy():
+    floor = [((0, 0, -.05), (3, 3, .1))]
+    # --- panneau solaire ---
+    p = Part("m_solar")
+    p.box((0, 0, .07), (1.5, 1.5, .14), "gunmetal", bevel=.03).cyl((0, 0, .1), (0, 0, .95), .1, "paint_white", r2=.08, seg=18).ball((0, 0, .98), .13, "gunmetal", 16)
+    p.box((0, 0, 1.12), (1.86, 1.86, .06), "gunmetal", bevel=.02, rot=(-24, 0, 0))
+    R = Matrix.Translation((0, 0, 1.12)) @ Matrix.Rotation(math.radians(-24), 4, "X")
+    p.xf = R
+    for i in range(3):
+        for j in range(3):
+            p.box((-.59 + i * .59, -.59 + j * .59, .045), (.55, .55, .03), "solar", bevel=.006)
+            for k in (-1, 0, 1):
+                p.box((-.59 + i * .59 + k * .14, -.59 + j * .59, .062), (.006, .52, .003), "blade", bevel=0)
+    p.xf = Matrix.Identity(4)
+    p.box((.55, -.5, .28), (.3, .3, .3), "paint_yellow", bevel=.03).tube([(.45, -.4, .4), (.2, -.2, .5), (.05, -.05, .8)], .025, "rubber", 8)
+    bolt_sign(p, (.55, -.656, .28), .9, "em_green")
+    p.build(ao=.6, dummies=floor)
+    # --- éolienne ---
+    p = Part("m_wind")
+    p.cyl((0, 0, 0), (0, 0, .22), .8, "gunmetal", r2=.66, seg=8, bevel=.03).cyl((0, 0, .2), (0, 0, 3.7), .15, "paint_white", r2=.08, seg=24)
+    for z in (1.3, 2.4):
+        p.ring((0, 0, z), (0, 0, 1), .13, .018, "paint_orange", 24, 6)
+    p.box((.4, -.4, .38), (.34, .3, .36), "gunmetal", bevel=.03)
+    bolt_sign(p, (.4, -.556, .4), .9, "em_green")
+    p.build(ao=.6, dummies=floor)
+    p = Part("m_wind_rotor", uv=1.5)
+    p.cyl((0, -.34, 0), (0, .3, 0), .12, "paint_white", r2=.09, seg=20, bevel=.02).ball((0, .34, 0), (.1, .14, .1), "paint_orange", 18).box((0, -.42, .1), (.02, .24, .26), "paint_orange", bevel=.006)
+    for i in range(3):
+        p.xf = Matrix.Rotation(i / 3 * 2 * pi, 4, "Y")
+        p.loft([[(-w, .3 + t, z), (0, .3 + t + .03, z), (w * .7, .3, z)] for w, t, z in ((.05, 0, .08), (.13, .05, .35), (.1, .03, .9), (.03, 0, 1.4))], "paint_white", double=.016)
+    p.xf = Matrix.Identity(4)
+    p.build(ao=.2)
+    # --- accumulateur ---
+    p = Part("m_accu")
+    p.box((0, 0, .1), (1.8, 1.8, .2), "gunmetal", bevel=.04)
+    for x in (-.45, .45):
+        for y in (-.42, .42):
+            p.box((x, y, .8), (.78, .74, 1.2), "paint_navy", bevel=.05).box((x, y, 1.42), (.6, .56, .06), "rubber", bevel=.01)
+            for k in (-.16, .16):
+                p.cyl((x + k, y, 1.42), (x + k, y, 1.54), .05, "gold", seg=14)
+    for x in (-.45, .45):
+        for i in range(5):
+            p.box((x, -.795, .42 + i * .18), (.44, .012, .1), "em_cyan", bevel=0)
+    p.tube([(-.61, -.42, 1.52), (-.3, -.42, 1.66), (.29, -.42, 1.52)], .03, "coral", 8).tube([(-.29, .42, 1.52), (0, .42, 1.66), (.61, .42, 1.52)], .03, "coral", 8)
+    p.box((0, 0, .8), (.1, 1.6, 1.3), "paint_yellow", bevel=.02)
+    p.build(ao=.5, dummies=floor)
+    # --- biogénérateur : cuve, brûleur, cheminée ---
+    p = Part("m_bio")
+    p.box((0, 0, .12), (1.8, 1.8, .24), "gunmetal", bevel=.04).cyl((-.3, .1, .24), (-.3, .1, 1.35), .5, "paint_teal", seg=28, bevel=.04).ball((-.3, .1, 1.35), (.5, .5, .22), "paint_teal", 24)
+    p.cyl((-.3, -.38, .8), (-.3, -.44, .8), .24, "gunmetal", seg=22, bevel=.01).cyl((-.3, -.44, .8), (-.3, -.446, .8), .18, "em_green", seg=22)
+    p.box((.5, .1, .62), (.6, .9, .8), "rust", bevel=.04).cyl((.5, .3, 1.0), (.5, .3, 2.1), .11, "gunmetal", seg=18, bevel=.01).ring((.5, .3, 2.1), (0, 0, 1), .12, .025, "gunmetal", 20, 6)
+    p.box((.5, -.355, .62), (.36, .02, .3), "em_lava", bevel=0)
+    for i in range(4):
+        p.box((.5, -.37, .5 + i * .08), (.4, .02, .025), "gunmetal", bevel=0)
+    p.tube([(-.3, .1, 1.5), (-.1, .1, 1.75), (.3, .1, 1.6), (.4, .1, 1.0)], .05, "gold", 10)
+    p.build(ao=.5, dummies=floor)
+    # --- turbine thermique ---
+    p = Part("m_thermo")
+    p.cyl((0, 0, 0), (0, 0, .3), .92, "gunmetal", seg=12, bevel=.04).cyl((0, 0, .3), (0, 0, 1.0), .62, "rust", r2=.5, seg=26, bevel=.03).cyl((0, 0, 1.0), (0, 0, 1.5), .5, "paint_orange", r2=.68, seg=26, bevel=.03).cyl((0, 0, 1.5), (0, 0, 1.52), .58, "em_lava", seg=26)
+    spin(p, 7, lambda i: p.box((.3, 0, 1.53), (.52, .1, .03), "gunmetal", bevel=.005, rot=(28, 0, 0)))
+    spin(p, 6, lambda i: p.tube([(.6, 0, .3), (.8, 0, .6), (.66, 0, 1.2)], .06, "gold", 10))
+    p.ring((0, 0, .66), (0, 0, 1), .58, .035, "em_lava", 36, 6)
+    p.build(ao=.5, dummies=floor)
+    # --- paratonnerre ---
+    p = Part("m_rod")
+    p.box((0, 0, .12), (1.5, 1.5, .24), "gunmetal", bevel=.04).cyl((0, 0, .24), (0, 0, .8), .34, "paint_grey", r2=.22, seg=20, bevel=.02)
+    for i in range(6):
+        p.ring((0, 0, .9 + i * .13), (0, 0, 1), .2 - i * .008, .045, "coral", 26, 8)
+    p.cyl((0, 0, .8), (0, 0, 4.2), .06, "gold", r2=.018, seg=14).ball((0, 0, 4.22), .05, "em_cyan", 12)
+    spin(p, 3, lambda i: p.tube([(.05, 0, 3.4), (.3, 0, 3.7), (.36, 0, 4.0)], .016, "gold", 7, r_end=.005))
+    spin(p, 4, lambda i: p.box((.6, 0, .32), (.14, .3, .2), "paint_yellow", bevel=.02))
+    p.build(ao=.5, dummies=floor)
+    # --- tour Tesla ---
+    p = Part("m_tesla")
+    p.cyl((0, 0, 0), (0, 0, .34), .9, "gunmetal", r2=.76, seg=8, bevel=.03).cyl((0, 0, .34), (0, 0, 1.9), .24, "rubber", r2=.18, seg=20)
+    for i in range(16):
+        p.ring((0, 0, .5 + i * .085), (0, 0, 1), .29 - i * .004, .036, "gold", 28, 6)
+    p.ring((0, 0, 2.05), (0, 0, 1), .42, .15, "blade", 36, 14).ball((0, 0, 2.06), .2, "em_cyan", 18)
+    spin(p, 4, lambda i: p.box((.68, 0, .42), (.2, .24, .3), "paint_navy", bevel=.03).tube([(.68, 0, .55), (.6, 0, .9), (.3, 0, 1.0)], .03, "gunmetal", 7), off=pi / 4)
+    p.build(ao=.5, dummies=floor)
+    # --- borne de recharge ---
+    p = Part("m_charger")
+    p.box((0, 0, .08), (1.4, 1.4, .16), "tread", bevel=.03).box((0, .2, .95), (.8, .44, 1.6), "paint_white", bevel=.07).box((0, -.03, 1.3), (.56, .02, .5), "em_screen", bevel=0)
+    bolt_sign(p, (0, -.05, .8), 1.7, "em_amber")
+    p.ring((0, 0, .17), (0, 0, 1), .56, .025, "em_cyan", 40, 6)
+    for s in (-1, 1):
+        p.tube([(s * .4, .1, 1.2), (s * .62, -.05, .9), (s * .6, -.1, .5), (s * .44, -.02, .7)], .032, "rubber", 8).box((s * .44, -.04, .78), (.08, .12, .2), "paint_orange", bevel=.02)
+    p.build(ao=.5, dummies=floor)
+    # --- générateur de bouclier ---
+    p = Part("m_shield")
+    p.cyl((0, 0, 0), (0, 0, .3), .92, "paint_navy", r2=.8, seg=6, bevel=.03).cyl((0, 0, .3), (0, 0, .7), .4, "gunmetal", r2=.3, seg=24, bevel=.02)
+    spin(p, 3, lambda i: p.tube([(.66, 0, .3), (.86, 0, 1.0), (.62, 0, 1.7), (.3, 0, 1.95)], .075, "paint_navy", 10, r_end=.03).ball((.3, 0, 1.95), .05, "em_cyan", 10))
+    p.ball((0, 0, 1.2), .34, "em_core", 24).ring((0, 0, 1.2), (.3, 0, 1), .46, .025, "gold", 36, 6).ring((0, 0, 1.2), (-.6, .5, 1), .52, .02, "blade", 36, 6)
+    p.build(ao=.5, dummies=floor)
+    # --- réacteur à singularité ---
+    p = Part("m_singularity")
+    p.cyl((0, 0, 0), (0, 0, .3), .95, "gunmetal", seg=12, bevel=.04)
+    p.ball((0, 0, 1.2), .3, "rubber", 28).ring((0, 0, 1.2), (.25, .1, 1), .5, .04, "em_lava", 48, 8).ring((0, 0, 1.2), (.25, .1, 1), .62, .02, "em_amber", 48, 6)
+    spin(p, 3, lambda i: p.tube([(.8, 0, .25), (.98, 0, .9), (.9, 0, 1.6), (.5, 0, 2.05), (.16, 0, 2.15)], .09, "paint_white", 12, r_end=.05).box((.9, 0, 1.2), (.1, .16, .3), "em_core", bevel=.02))
+    p.cyl((0, 0, 2.1), (0, 0, 2.25), .2, "gunmetal", seg=18, bevel=.02).cyl((0, 0, .3), (0, 0, .6), .34, "gunmetal", r2=.12, seg=20, bevel=.01).ring((0, 0, .34), (0, 0, 1), .6, .03, "em_core", 40, 6)
+    p.build(ao=.5, dummies=floor)
+    # --- phare Hadal ---
+    p = Part("m_beacon")
+    p.cyl((0, 0, 0), (0, 0, .4), .98, "gunmetal", r2=.9, seg=8, bevel=.04).cyl((0, 0, .4), (0, 0, 4.4), .62, "paint_white", r2=.36, seg=28)
+    for z, r in ((1.1, .57), (2.3, .49), (3.5, .42)):
+        p.cyl((0, 0, z), (0, 0, z + .5), r + .02, "paint_orange", r2=r - .01, seg=28)
+        p.ring((0, 0, z - .1), (0, 0, 1), r + .03, .03, "em_cyan", 36, 6)
+    p.cyl((0, 0, 4.4), (0, 0, 4.52), .66, "gunmetal", seg=28, bevel=.02).cyl((0, 0, 4.52), (0, 0, 5.3), .34, "glass", seg=24).ball((0, 0, 4.9), .26, "em_core", 22)
+    spin(p, 6, lambda i: p.cyl((.56, 0, 4.5), (.56, 0, 5.3), .025, "gunmetal", seg=8))
+    p.cyl((0, 0, 5.3), (0, 0, 5.75), .66, "paint_orange", r2=.08, seg=28, bevel=.02).cyl((0, 0, 5.7), (0, 0, 6.3), .02, "gold", seg=8)
+    p.box((0, -.66, .95), (.44, .14, 1.0), "gunmetal", bevel=.03)
+    bolt_sign(p, (0, -.735, .95), 1.8)
+    p.build(ao=.7, dummies=floor)
+    # --- projecteur ---
+    p = Part("m_lamp")
+    p.cyl((0, 0, 0), (0, 0, .12), .42, "gunmetal", seg=16, bevel=.02).cyl((0, 0, .1), (0, 0, 2.5), .06, "paint_yellow", r2=.045, seg=14)
+    p.box((0, 0, 2.5), (1.1, .07, .07), "gunmetal", bevel=.01)
+    for x in (-.38, .38):
+        p.box((x, -.07, 2.62), (.44, .16, .3), "paint_yellow", bevel=.03, rot=(-24, 0, 0)).box((x, -.155, 2.585), (.36, .015, .22), "em_white", bevel=0, rot=(-24, 0, 0))
+    p.build(ao=.4, dummies=floor)
+    # --- bouée-relais ---
+    p = Part("relay")
+    p.cyl((0, 0, -.55), (0, 0, .35), 1.15, "paint_orange", seg=32, bevel=.12).cyl((0, 0, -1.3), (0, 0, -.5), .3, "rust", seg=16, bevel=.03).ring((0, 0, -.05), (0, 0, 1), 1.16, .1, "rubber", 40, 10)
+    spin(p, 4, lambda i: p.cyl((.75, 0, .3), (.22, 0, 3.0), .045, "paint_yellow", seg=10).cyl((.55, 0, 1.3), (0, .55, 1.3), .025, "paint_yellow", seg=8))
+    p.cyl((0, 0, 2.95), (0, 0, 3.1), .34, "gunmetal", seg=20, bevel=.02).box((0, 0, .75), (.7, .5, .8), "gunmetal", bevel=.05)
+    bolt_sign(p, (0, -.256, .8), 2.0)
+    for i in range(3):
+        p.xf = Matrix.Rotation(i / 3 * 2 * pi, 4, "Z")
+        p.box((.52, 0, 2.2), (.04, .6, .7), "solar", bevel=.01, rot=(0, -14, 0))
+    p.xf = Matrix.Identity(4)
+    p.cyl((0, 0, 3.1), (0, 0, 4.2), .03, "gunmetal", seg=8)
+    p.build(ao=.6)
+    p = Part("relay_light")
+    p.cyl((0, 0, 3.1), (0, 0, 3.4), .15, "em_red", seg=18, bevel=.03)
+    p.build(ao=0)
+
+    # --- anguille voltaïque ---
+    p = Part("eel_head", uv=1.5)
+    p.ball((0, .1, 0), (.21, .42, .19), "skin", 24).ball((0, .42, -.05), (.14, .2, .09), "skin", 18)
+    for s in (-1, 1):
+        p.ball((s * .13, .3, .1), .042, "em_cyan", 12)
+        fin(p, [(s * .16, .1, 0), (s * .5, -.12, .05), (s * .42, -.28, .02), (s * .17, -.12, 0)], "skin")
+        for i in range(4):
+            p.cyl((s * (.11 - i * .02), .42 + i * .045, -.05), (s * (.1 - i * .02), .44 + i * .045, .02), .012, "tooth", r2=.001, seg=6)
+    p.build(ao=.2)
+    p = Part("eel_seg", uv=1.5)
+    p.ball((0, 0, 0), (.17, .3, .17), "skin", 20).ring((0, .02, 0), (0, 1, 0), .162, .018, "em_cyan", 24, 6)
+    p.loft([[(0, .2, .14), (0, .1, .3), (0, -.2, .28)], [(0, .2, .1), (0, .1, .1), (0, -.2, .1)]], "skin", double=.02)
+    p.build(ao=.15)
+
+    # --- projecteur d'arcs ---
+    p = Part("arc_gun", uv=2.5)
+    p.box((0, -.08, .06), (.08, .3, .1), "paint_white", bevel=.02).box((0, .1, .05), (.066, .14, .08), "gunmetal", bevel=.014).cyl((0, .1, .078), (0, .34, .078), .017, "rubber", seg=16)
+    for i in range(7):
+        p.ring((0, .15 + i * .024, .078), (0, 1, 0), .026, .0075, "gold", 22, 6)
+    p.ring((0, .35, .078), (0, 1, 0), .036, .009, "blade", 26, 8).ball((0, .352, .078), .017, "em_cyan", 14)
+    for i in range(3):
+        a = pi / 2 + i / 3 * 2 * pi
+        p.tube([(cos(a) * .036, .35, .078 + sin(a) * .036), (cos(a) * .05, .4, .078 + sin(a) * .05), (cos(a) * .024, .45, .078 + sin(a) * .024)], .0055, "blade", 7, r_end=.002)
+    p.cyl((-.05, -.13, .07), (-.05, .02, .07), .022, "em_core", seg=16).cyl((-.05, -.15, .07), (-.05, -.12, .07), .025, "gunmetal", seg=16).cyl((-.05, .01, .07), (-.05, .04, .07), .025, "gunmetal", seg=16)
+    p.box((0, -.12, -.035), (.034, .046, .13), "rubber", bevel=.012, rot=(-12, 0, 0)).box((0, -.075, .0), (.007, .01, .03), "paint_orange", bevel=.002, rot=(15, 0, 0)).box((0, .16, .02), (.036, .1, .05), "rubber", bevel=.012)
+    p.box((0, -.27, .05), (.036, .12, .08), "gunmetal", bevel=.014).box((0, -.06, .116), (.03, .12, .012), "gunmetal", bevel=.003).box((.0415, -.06, .07), (.004, .12, .03), "em_amber", bevel=0)
+    p.build(ao=.08)
+
+    # --- composants ---
+    p = Part("d_coil", uv=2)
+    p.cyl((0, 0, 0), (0, 0, .04), .17, "gunmetal", seg=24, bevel=.008).cyl((0, 0, .28), (0, 0, .32), .17, "gunmetal", seg=24, bevel=.008).cyl((0, 0, .03), (0, 0, .4), .05, "rubber", seg=16)
+    for i in range(9):
+        p.ring((0, 0, .055 + i * .026), (0, 0, 1), .115, .0165, "gold", 28, 8)
+    p.build(ao=.1)
+    p = Part("d_supercell", uv=2)
+    p.cyl((0, 0, .02), (0, 0, .36), .13, "em_core", seg=24)
+    for z in (.02, .19, .36):
+        p.cyl((0, 0, z - .025), (0, 0, z + .025), .155, "gunmetal", seg=24, bevel=.008)
+    spin(p, 5, lambda i: p.box((.148, 0, .19), (.03, .045, .36), "gold", bevel=.006))
+    p.cyl((0, 0, .38), (0, 0, .44), .05, "gold", seg=16)
+    p.build(ao=.1)
+    p = Part("d_volt", uv=2)
+    for i in range(6):
+        a = i * 2.4
+        d = Vector((cos(a) * .55, sin(a) * .55, 1)).normalized()
+        c = Vector((cos(a) * .05, sin(a) * .05, .05))
+        L = .34 - .035 * i
+        p.cyl(c, c + d * L * .7, .035, "em_amber", r2=.045, seg=5).cyl(c + d * L * .7, c + d * L, .045, "em_amber", r2=.002, seg=5)
+    p.rock((0, 0, .03), (.14, .14, .07), "rock", 9, amp=.4, sub=2)
+    p.build(ao=.1)
+    # --- équipements ---
+    p = Part("e_cap", uv=1.5)
+    p.box((0, 0, .32), (.42, .16, .56), "paint_grey", bevel=.04)
+    for x in (-.11, .11):
+        p.cyl((x, -.1, .12), (x, -.1, .52), .075, "em_cyan", seg=20).cyl((x, -.1, .08), (x, -.1, .15), .085, "gunmetal", seg=20, bevel=.008).cyl((x, -.1, .49), (x, -.1, .56), .085, "gunmetal", seg=20, bevel=.008)
+    for s in (-1, 1):
+        p.tube([(s * .16, .08, .56), (s * .18, .2, .5), (s * .18, .2, .2), (s * .16, .08, .1)], .022, "rubber", 8)
+    p.build(ao=.15)
+    p = Part("e_dyn", uv=1.5)
+    p.cyl((0, -.1, .2), (0, .1, .2), .2, "paint_teal", seg=28, bevel=.02).cyl((0, -.12, .2), (0, -.1, .2), .15, "gold", seg=24).cyl((0, -.16, .2), (0, -.12, .2), .05, "gunmetal", seg=16)
+    p.box((0, 0, .02), (.34, .22, .04), "gunmetal", bevel=.01).tube([(0, -.15, .2), (.13, -.17, .28), (.2, -.17, .32)], .016, "blade", 8).cyl((.2, -.16, .32), (.2, -.27, .32), .025, "rubber", seg=12)
+    for i in range(6):
+        a = i / 6 * 2 * pi
+        p.cyl((cos(a) * .11, -.115, .2 + sin(a) * .11), (cos(a) * .11, -.128, .2 + sin(a) * .11), .018, "gunmetal", seg=10)
+    p.build(ao=.12)
+    p = Part("e_shield", uv=1.5)
+    p.loft([[(x * w, -.06 - .08 * (1 - x * x), z) for x in (-1, -.6, -.2, .2, .6, 1)] for w, z in ((.03, 0), (.17, .14), (.24, .32), (.24, .5), (.2, .56))], "paint_navy", double=.03)
+    p.ball((0, -.13, .33), .07, "em_core", 18).ring((0, -.145, .33), (0, 1, 0), .1, .014, "gold", 28, 6)
+    p.build(ao=.12)
+    p = Part("e_dash", uv=1.5)
+    p.cyl((0, -.25, .16), (0, .2, .16), .1, "paint_yellow", r2=.12, seg=24, bevel=.02).ball((0, .22, .16), (.1, .1, .1), "gunmetal", 18).ring((0, -.28, .16), (0, 1, 0), .13, .022, "gunmetal", 28, 8)
+    for i in range(3):
+        p.xf = Matrix.Translation((0, -.28, .16)) @ Matrix.Rotation(i / 3 * 2 * pi, 4, "Y")
+        p.ball((0, 0, .06), (.03, .01, .06), "blade", 10, rot=(0, 0, 30))
+    p.xf = Matrix.Identity(4)
+    for s in (-1, 1):
+        p.tube([(s * .09, .02, .18), (s * .24, 0, .2), (s * .25, -.1, .18)], .02, "rubber", 8)
+    p.box((0, 0, .285), (.06, .16, .02), "em_cyan", bevel=0)
+    p.build(ao=.15)
+    p = Part("e_sonar", uv=1.5)
+    p.box((0, 0, .2), (.46, .12, .36), "gunmetal", bevel=.03).cyl((0, -.06, .21), (0, -.07, .21), .14, "em_screen", seg=28).ring((0, -.068, .21), (0, 1, 0), .14, .012, "paint_yellow", 32, 6).ring((0, -.074, .21), (0, 1, 0), .075, .004, "em_cyan", 28, 5)
+    p.box((.05, -.076, .26), (.02, .004, .02), "em_amber", bevel=0).cyl((.2, 0, .36), (.2, 0, .62), .009, "blade", seg=8)
+    for i in range(3):
+        p.cyl((.19, -.06, .12 + i * .08), (.19, -.075, .12 + i * .08), .015, "paint_orange", seg=10)
+    p.build(ao=.12)
+    export("energy")
+
+
+GROUPS = {"boat": boat, "weapons": weapons, "base": base, "dungeon": dungeon, "creatures": creatures, "props": props, "sites": sites, "gear": gear, "energy": energy}
 
 if __name__ == "__main__":
     want = sys.argv[1:] or list(GROUPS)

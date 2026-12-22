@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { Factory, type MachineType, type Dir } from '../src/base/factory';
+import { BEACON, Factory, type MachineType, type Dir } from '../src/base/factory';
 import { bfs, DIR4, generate } from '../src/dungeon/generate';
 import { Winch } from '../src/boat/fishing';
 import { ITEMS, type ItemId } from '../src/items';
-import { contractHave, makeContract, MAX_TIER, newStats, RECIPES, recipeCost, recipeTier, TIERS } from '../src/progress';
-import { SITES } from '../src/world/layout';
+import { contractHave, makeContract, MAX_TIER, newStats, RECIPES, recipeCost, recipeTier, relayCost, TIERS } from '../src/progress';
+import { RELAYS, SITES } from '../src/world/layout';
 import { hasIcon } from '../src/ui/icons';
 import { displace, waveHeight } from '../src/world/waves';
 import { Rng } from '../src/core/util';
@@ -55,8 +55,38 @@ describe('usine', () => {
   });
 });
 
+describe('énergie', () => {
+  const run = (f: Factory, s: number) => { for (let i = 0; i < s * 30; i++) f.tick(1 / 30); };
+  it('le surplus se stocke, puis comble le manque, puis les machines ralentissent', () => {
+    const f = new Factory(() => 0.1); f.env = { sun: 1, wind: 0, extra: 0 };
+    for (let i = 0; i < 4; i++) f.place('solar', i, 0, 0);
+    f.place('accu', 0, 1, 0); f.place('assembler', 1, 1, 0); // 20 kW produits, 3 consommés
+    run(f, 10); expect(f.stored).toBeCloseTo(170, 0); expect(f.net).toBeCloseTo(17, 3); expect(f.ratio).toBe(1);
+    run(f, 60); expect(f.stored).toBe(600);
+    f.env.sun = 0; run(f, 100); expect(f.stored).toBeCloseTo(300, 0); expect(f.ratio).toBeCloseTo(1, 5);
+    run(f, 101); expect(f.stored).toBe(0); expect(f.ratio).toBe(0);
+    f.env.extra = 1.5; run(f, 1); expect(f.ratio).toBeCloseTo(0.5, 5);
+  });
+  it('couper un type de machine le retire du bilan et l’arrête', () => {
+    const f = new Factory(() => 0.1); f.place('generator', 0, 0, 0); f.place('collector', 1, 0, 1); f.place('storage', 2, 0, 0); f.off.add('collector');
+    run(f, 60); expect(f.demand).toBe(0); expect(f.at(2, 0)!.buf).toEqual({}); f.off.clear(); run(f, 60); expect(Object.keys(f.at(2, 0)!.buf).length).toBeGreaterThan(0);
+  });
+  it('le biogénérateur brûle son combustible puis s’éteint', () => {
+    const f = new Factory(() => 0.1), m = f.place('bio', 0, 0, 0)!; expect(f.accept(m, 'fish', 0)).toBe(true); expect(f.accept(m, 'scrap', 0)).toBe(false);
+    run(f, 39); expect(f.supply).toBe(10); run(f, 3); expect(f.supply).toBe(0); expect(m.buf.fish).toBe(0);
+  });
+  it('le phare ne prend que le surplus, après les accumulateurs, et plafonne', () => {
+    const f = new Factory(() => 0.1); f.env.extra = 400; const b = f.place('beacon', 0, 0, 0)!; f.place('accu', 1, 0, 0);
+    run(f, 1); expect(b.t).toBe(0); run(f, 10); expect(b.t).toBeGreaterThan(1200); expect(b.t).toBeLessThanOrEqual(1500);
+    b.t = BEACON - 1; run(f, 1); expect(b.t).toBe(BEACON);
+  });
+  it('les relais sont réparables à leur palier et loin des ruines', () => {
+    for (const r of RELAYS) { for (const k of Object.keys(relayCost(r))) if (k === 'supercell') expect(r.tier).toBeGreaterThanOrEqual(6); expect(Math.hypot(r.x, r.z)).toBeGreaterThan(40); }
+  });
+});
+
 describe('progression', () => {
-  const made = (id: ItemId) => Math.min(...RECIPES.filter((r) => r.gives?.[id]).map((r) => r.tier), ['servo', 'battery', 'alloy', 'shell', 'torp'].includes(id) ? 99 : 1);
+  const made = (id: ItemId) => Math.min(...RECIPES.filter((r) => r.gives?.[id]).map((r) => r.tier), ['servo', 'battery', 'alloy', 'coil', 'supercell', 'shell', 'torp'].includes(id) ? 99 : id === 'volt' ? 4 : 1);
   it('aucun palier ni recette ne réclame un composant encore verrouillé', () => {
     TIERS.forEach((t, i) => { for (const k of Object.keys(t.cost)) expect(made(k as ItemId), `palier ${i + 1} : ${k}`).toBeLessThanOrEqual(i); if (t.site) expect(SITES.find((s) => s.id === t.site)!.tier).toBeLessThanOrEqual(i); });
     for (const r of RECIPES) for (let l = 0; l < Math.min(r.max ?? 1, 10); l++) for (const k of Object.keys(recipeCost(r, l))) expect(made(k as ItemId), `${r.id} ${l} : ${k}`).toBeLessThanOrEqual(recipeTier(r, l));
@@ -69,9 +99,10 @@ describe('progression', () => {
   it('les contrats restent réalisables à tous les paliers', () => {
     const rng = new Rng(5), st = { ...newStats(), kills: 12, caught: 4 };
     for (let i = 0; i < 700; i++) {
-      const t = 1 + (i % 7), a = makeContract(rng, t, st), b = makeContract(rng, t, st, [a]);
+      const t = 1 + (i % MAX_TIER), a = makeContract(rng, t, st), b = makeContract(rng, t, st, [a]);
       expect(a.n).toBeGreaterThan(0); expect(a.reward.data).toBeGreaterThan(0); if (a.item) { expect(made(a.item)).toBeLessThanOrEqual(t); expect(b.item).not.toBe(a.item); }
-      expect(contractHave(a, st, () => 0)).toBe(0); expect(contractHave(a, { ...st, kills: 99, caught: 99, cleared: 9 }, () => 999)).toBe(a.n);
+      expect(contractHave(a, st, () => 0)).toBe(0); expect(contractHave(a, { ...st, kills: 99, caught: 99, cleared: 9 }, () => 999, 1e4)).toBe(a.n);
+      if (a.kind === 'energy') expect(a.reward.coil === undefined || t >= 4).toBe(true);
     }
   });
 });

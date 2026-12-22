@@ -11,7 +11,12 @@ export const SITES: Site[] = [
   site(W, { id: 'tanker', name: 'Pétrolier Meridian', x: -235, y: -52, z: -185, yaw: 2.1, seed: 4409, rooms: 12, tier: 4, diff: 1.3 }),
   site(B, { id: 'station', name: 'Station Hadal-9', x: 262, y: -82, z: 150, yaw: -2.2, seed: 6151, rooms: 14, tier: 6, diff: 1.9 }),
   site(T, { id: 'nexus', name: 'Nexus Noyé', x: -45, y: -105, z: -352, yaw: -0.2, seed: 2027, rooms: 16, tier: 7, diff: 2.4 }),
+  site(B, { id: 'volta', name: 'Centrale Volta', x: 335, y: -92, z: -50, yaw: 1.3, seed: 8087, rooms: 16, tier: 8, diff: 2.7 }),
+  site(T, { id: 'ark', name: 'Arche Tempête', x: 150, y: -122, z: 310, yaw: 2.6, seed: 3331, rooms: 18, tier: 9, diff: 3.1 }),
 ];
+/** Bouées-relais : une fois réparées, elles envoient leur courant à la base, où qu'elle en soit. */
+export interface Relay { id: number; x: number; z: number; tier: number; kw: number; }
+export const RELAYS: Relay[] = ([[62, -48, 3, 4], [-78, 62, 3, 4], [28, 92, 4, 6], [-165, -62, 4, 6], [122, -118, 5, 9], [228, 78, 5, 9], [-120, -270, 6, 14], [60, 262, 6, 14], [-300, -70, 8, 22], [300, -220, 8, 22]] as const).map(([x, z, tier, kw], id) => ({ id, x, z, tier, kw }));
 export const siteName = (id: string) => SITES.find((s) => s.id === id)!.name;
 export const ISLES = [
   { x: 105, z: 135, r: 58, h: 7 }, { x: -205, z: 60, r: 72, h: 11 }, { x: -60, z: 215, r: 46, h: 5 }, { x: 215, z: -150, r: 66, h: 14 },

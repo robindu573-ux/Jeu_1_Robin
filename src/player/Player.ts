@@ -19,6 +19,8 @@ export class Player {
   shake = 0; hurtFx = 0; wet = 0; lowO2 = 0; roll = 0;
   bobT = 0; bob = new THREE.Vector2(); landKick = 0; fov = 75; aim = 0;
   recoilP = 0; recoilY = 0;
+  /** Délai avant que l'énergie remonte. */
+  drainT = 0;
   sens = 0.0021;
   target: Target;
   private mantle: { to: THREE.Vector3; t: number; set: ColliderSet | null } | null = null;
@@ -26,7 +28,7 @@ export class Player {
 
   constructor(private g: Game) {
     const self = this;
-    this.target = { pos: new THREE.Vector3(), radius: 0.5, get alive() { return self.alive; }, team: 'friend', hurt: (d: number, _k: HitKind, at: THREE.Vector3) => this.damage(d, at) };
+    this.target = { pos: new THREE.Vector3(), radius: 0.5, get alive() { return self.alive; }, team: 'friend', hurt: (d: number, k: HitKind, at: THREE.Vector3) => { this.damage(d, at); if (k === 'shock') this.shock(18); } };
     g.combat.targets.add(this.target);
   }
   get maxHp() { return 100 + this.g.upgrades.suit * 50; }
@@ -34,9 +36,14 @@ export class Player {
   get maxDepth() { return [55, 90, 130][this.g.upgrades.suit] ?? 130; }
   get maxO2() { return 60 + this.g.upgrades.o2 * 35; }
   get dir() { return new THREE.Vector3(-Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), -Math.cos(this.yaw) * Math.cos(this.pitch)); }
+  get maxEnergy() { return 100 + this.g.upgrades.cap * 25; }
+  /** Décharge : vide une partie de l'énergie. */
+  shock(n: number) { if (this.invul) return; this.energy = Math.max(0, this.energy - n); this.drainT = 1.5; this.g.audio.play('zap', 0.6); }
   damage(d: number, from?: THREE.Vector3) {
     if (!this.alive || this.invul) return;
     d *= 1 - this.g.upgrades.armor * 0.12;
+    const sh = [0, 0.25, 0.4, 0.55][this.g.upgrades.shield] ?? 0;
+    if (sh && from) { const k = Math.min(d * sh, this.energy / 0.8); this.energy -= k * 0.8; d -= k; this.drainT = 1; }
     this.hp -= d; this.hurtFx = Math.min(1, this.hurtFx + d / 28); this.shake = Math.min(1, this.shake + d / 30); this.regenT = 7;
     this.g.audio.play('hurt');
     if (from) this.g.ui.damageFrom(Math.atan2(-(from.x - this.pos.x), -(from.z - this.pos.z)) - this.yaw);
@@ -71,7 +78,7 @@ export class Player {
       this.pos.lerp(m.to, damp(9, dt)); if (this.pos.y < m.to.y) this.pos.y = Math.min(m.to.y, this.pos.y + dt * 4.5);
       if (m.t >= 1) { this.pos.copy(m.to); this.pos.y += 0.02; this.grounded = m.set ?? 'ground'; this.mantle = null; this.vel.set(0, 0, 0); }
     } else if (this.swimming) {
-      const d = this.dir, up = on ? i.axis(['ControlLeft', 'KeyC'], ['Space']) : 0, sp = (sprint ? 5.6 : 3.3) * (1 + g.upgrades.fins * 0.15);
+      const d = this.dir, up = on ? i.axis(['ControlLeft', 'KeyC'], ['Space']) : 0, sp = (sprint ? 5.6 * (1 + g.upgrades.dash * 0.3) : 3.3) * (1 + g.upgrades.fins * 0.15);
       const w = new THREE.Vector3(d.x * f + cy * s, d.y * f + up * 0.9, d.z * f - sy * s);
       if (w.lengthSq() > 1) w.normalize();
       w.multiplyScalar(sp * (this.aim ? 0.6 : 1));
@@ -96,7 +103,7 @@ export class Player {
       if (this.grounded && hs > 0.6) { this.bobT += dt * hs * 1.75; if ((this.stepT -= hs * dt) < 0) { this.stepT = 2.1; g.audio.play('step', sprint ? 1 : 0.7); } }
     }
     // jauges
-    if (sprint && (f || s)) this.energy = Math.max(0, this.energy - dt * 11); else this.energy = Math.min(100, this.energy + dt * 9);
+    if (sprint && (f || s)) this.energy = Math.max(0, this.energy - dt * 11 * (this.swimming ? 1 - g.upgrades.dash * 0.2 : 1)); else if ((this.drainT -= dt) <= 0) this.energy = Math.min(this.maxEnergy, this.energy + dt * 9 * (1 + g.upgrades.dyn * 0.35));
     this.eye.set(this.pos.x, this.pos.y + EYE, this.pos.z);
     const under = this.eye.y < g.surface(this.eye.x, this.eye.z) - 0.02;
     if (under !== this.headUnder) { if (!under) this.wet = 1; if (Math.abs(this.vel.y) > 2 || !this.wasIn) g.audio.play('splash', 0.7); if (under) { g.fx.bubbles(this.eye, 14, 0.7); } this.wasIn = under; }

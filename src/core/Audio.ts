@@ -44,6 +44,8 @@ export class AudioSys {
     l.g.gain.setTargetAtTime(gain, this.ctx.currentTime, 0.12);
     if (freq && l.o) l.o.frequency.setTargetAtTime(freq, this.ctx.currentTime, 0.1);
   }
+  /** Coupe toutes les ambiances (retour au menu). */
+  quiet() { for (const n in this.loops) this.loop(n, 0); }
   muffle(on: boolean) { if (this.ctx) this.lp.frequency.setTargetAtTime(on ? 650 : 20000, this.ctx.currentTime, 0.08); }
 
   private burst(dur: number, f0: number, f1: number, vol: number, type: BiquadFilterType = 'lowpass', q = 1, delay = 0) {
@@ -92,6 +94,7 @@ export class AudioSys {
       case 'build': b(0.1, 1800, 300, 0.6 * v); t(0.2, 520, 480, 0.12 * v, 'triangle', 0.03); break;
       case 'bite': t(0.1, 900, 1200, 0.2 * v, 'triangle'); t(0.1, 1200, 1500, 0.2 * v, 'triangle', 0.1); b(0.3, 1500, 300, 0.4 * v); break;
       case 'snap': b(0.09, 7000, 900, 0.8 * v); t(0.15, 1400, 200, 0.2 * v, 'sawtooth'); break;
+      case 'zap': b(0.14, 7000, 1200, 0.4 * v, 'highpass'); t(0.13, 140 + Math.random() * 60, 70, 0.3 * v, 'sawtooth'); t(0.05, 3200, 500, 0.1 * v, 'square', 0.03); break;
       case 'beat': t(0.12, 62, 40, 0.8 * v); t(0.12, 55, 38, 0.6 * v, 'sine', 0.2); break;
     }
   }

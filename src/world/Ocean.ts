@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { env, ENV_GLSL } from '../render/glsl';
 import { waveHeight, WAVES_GLSL } from './waves';
+import { HULL } from '../boat/hull';
+
+const f = (v: number) => v.toFixed(3);
 
 export class Ocean {
   time = 0;
@@ -15,6 +18,9 @@ export class Ocean {
     uUnder: { value: 0 },
     /** x, z, lacet, vitesse du bateau */
     uBoat: { value: new THREE.Vector4(0, 0, 0, 0) },
+    /** monde → bateau (tangage et roulis compris) et profil de coque (voir boat/hull.ts) */
+    uBoatInv: { value: new THREE.Matrix4() },
+    tHull: { value: null as THREE.Texture | null },
   };
 
   constructor() {
@@ -49,16 +55,17 @@ export class Ocean {
           gl_Position = projectionMatrix * viewMatrix * vec4(o, 1.);
         }`,
       fragmentShader: `${ENV_GLSL}${WAVES_GLSL}
-        uniform sampler2D tScene, tDepth; uniform mat4 uInvVP; uniform vec2 uRes; uniform float uUnder; uniform vec4 uBoat;
+        uniform sampler2D tScene, tDepth; uniform mat4 uInvVP; uniform vec2 uRes; uniform float uUnder; uniform vec4 uBoat; uniform mat4 uBoatInv; uniform sampler2D tHull;
         varying vec3 vW; varying vec2 vP;
         vec3 worldAt(vec2 uv, float z){ vec4 p = uInvVP * vec4(vec3(uv, z) * 2. - 1., 1.); return p.xyz / p.w; }
         void main(){
           vec3 toC = cameraPosition - vW; float dist = length(toC); vec3 V = toC / dist;
           // repère du bateau : on retire l'eau à l'intérieur de la coque
-          vec2 bd = vW.xz - uBoat.xy; float cb = cos(uBoat.z), sb = sin(uBoat.z);
-          vec2 bl = vec2(bd.x * cb - bd.y * sb, bd.x * sb + bd.y * cb);
-          float hw = 1.42 * (1. - pow(clamp((-bl.y - .4) / 4.6, 0., 1.), 2.4));
-          if (abs(bl.x) < hw && bl.y < 3.95 && bl.y > -4.6) discard;
+          vec3 b3 = (uBoatInv * vec4(vW, 1.)).xyz; vec2 bl = b3.xz;
+          vec2 huv = vec2((b3.z - (${f(HULL.z0)})) / ${f(HULL.z1 - HULL.z0)}, (b3.y - (${f(HULL.y0)})) / ${f(HULL.y1 - HULL.y0)});
+          bool near = b3.z > ${f(HULL.z0)} && b3.z < ${f(HULL.z1)} && b3.y > ${f(HULL.y0)} && b3.y < 6.;
+          float hw = near ? texture2D(tHull, huv).r : 0.;
+          if (near && abs(b3.x) < hw - .025) discard;
           // normale analytique + clapot
           vec3 N = vec3(0., 1., 0.); float crest = 0.;
           for (int i = 0; i < NW; i++) {
@@ -122,7 +129,7 @@ export class Ocean {
           float width = 1.2 + max(back, 0.) * .22;
           float arms = exp(-pow((abs(bl.x) - width) / (.45 + max(back, 0.) * .05), 2.)) + .7 * exp(-pow(bl.x / (1. + max(back, 0.) * .06), 2.));
           fo = max(fo, arms * step(0., back) * exp(-back * .055) * clamp(wk * .16, 0., 1.));
-          float hull = exp(-max(abs(bl.x) - hw, 0.) * 2.2) * step(-5.1, bl.y) * step(bl.y, 4.4);
+          float hull = near ? exp(-max(abs(bl.x) - hw, 0.) * 2.6) * smoothstep(0., .3, hw) : 0.;
           fo = max(fo, hull * clamp(.18 + wk * .1, 0., .85));
           float foam = smoothstep(1. - fo, 1.25 - fo * .55, ft * .7 + ft2 * .5) * step(.01, fo);
           vec3 fc = (uHorizon * .55 + uZenith * .3 + uSunCol * .30 * max(uSunDir.y, 0.)) * .95;

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
-const GROUPS = ['boat', 'weapons', 'base', 'dungeon', 'creatures', 'props', 'sites', 'gear'];
+const GROUPS = ['boat', 'weapons', 'base', 'dungeon', 'creatures', 'props', 'sites', 'gear', 'energy'];
 const TEX = ['rust', 'paint', 'gunmetal', 'tread', 'wood', 'concrete', 'rock', 'sand', 'temple', 'rubber', 'skin', 'coral'];
 
 const models = new Map<string, THREE.Object3D>();

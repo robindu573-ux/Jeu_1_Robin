@@ -19,16 +19,25 @@ npm run dev
 | Espace, C | sauter ou monter, descendre |
 | Maj | courir, nager vite, moteur à fond |
 | E, R, F | interagir, recharger, lampe torche |
-| 1 à 5, molette | harpon, fusil à impulsion, couteau, canon à dispersion, lance-torpilles |
-| B, Tab, V, H | construire, panneau (soute, fabrication, recherche, contrats), sonar, se soigner |
+| 1 à 6, molette | harpon, fusil à impulsion, couteau, canon à dispersion, lance-torpilles, projecteur d'arcs |
+| B, puis T | construire, changer de catégorie |
+| Tab, V, H | panneau (soute, fabrication, recherche, énergie, contrats), sonar, se soigner |
+| Échap | pause : sauvegarder, retourner au menu principal |
 | G | changer la recette d'un assembleur |
 
 ## Progression
 
-Sept paliers de recherche, chacun payé en matériaux et par un réacteur à sécuriser :
-Épave (27 m) → Bunker (44 m) → Pétrolier (52 m) → Temple (68 m) → Station (82 m) → Nexus (105 m).
+Neuf paliers de recherche, chacun payé en matériaux et par un réacteur à sécuriser :
+Épave (27 m) → Bunker (44 m) → Pétrolier (52 m) → Temple (68 m) → Station (82 m) → Nexus (105 m) → Centrale Volta (92 m).
+L'Arche Tempête (122 m) s'ouvre au palier 9 ; le Phare Hadal, à charger de 150 MJ, est le but final.
 Un site déjà sécurisé peut être rejoué « corrompu » : nouveau plan, ennemis plus durs, meilleur butin.
 Tout l'équilibrage (paliers, recettes, contrats) est dans `src/progress.ts` ; machines dans `src/base/Base.ts`.
+
+## Énergie
+
+Le surplus de courant charge les accumulateurs, puis le phare ; en cas de manque, la réserve se vide avant que les machines ralentissent.
+Sources : houle, soleil, vent, biomasse, chaleur, fusion, singularité, foudre (paratonnerre) et dix bouées-relais à réparer en mer.
+La réserve (kJ) sert aussi aux tours Tesla, au dôme, à la borne de recharge et à certains contrats. Règles dans `src/base/factory.ts`.
 
 ## Architecture
 
@@ -42,7 +51,7 @@ src/world                      houle de Gerstner partagée GPU / CPU, ciel, reli
 src/player, src/enemies        contrôleur, armes, projectiles, IA et boss
 src/progress.ts                paliers, recettes, contrats (pur, testé)
 src/dungeon                    generate.ts (plan pur, testé) + Dungeon.ts (construction modulaire)
-src/boat, src/base             flottabilité, treuil (fishing.ts), usine (factory.ts) et construction
+src/boat, src/base             flottabilité, profil de coque qui retire l'eau (hull.ts), treuil (fishing.ts), usine (factory.ts) et construction
 ```
 
 Le code nomme les matériaux (`rust`, `paint_teal`, `em_cyan`…) ; `src/core/Assets.ts` leur associe les textures.
@@ -63,4 +72,4 @@ npm run icons   # images des menus, rendues depuis les modèles
 npm test
 ```
 
-`npm run test:e2e` joue la partie dans Chromium (nage, bateau, pêche, base, armes, les trois donjons, sauvegarde) ; il demande Playwright (`npm i --no-save playwright && npx playwright install chromium`).
+`npm run test:e2e` joue la partie dans Chromium (nage, bateau, pêche, base, armes, énergie, les huit donjons, menu principal, sauvegarde) ; il demande Playwright (`npm i --no-save playwright && npx playwright install chromium`).

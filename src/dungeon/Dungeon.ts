@@ -22,6 +22,8 @@ const VARIANT: Record<string, Partial<Style> & { bossName?: string }> = {
   tanker: { lamp: new THREE.Color(1, 0.5, 0.08), scatter: [0.02, 0.018, 0.008], foes: { angler: 3, stalker: 1, drone: 2 }, bossName: 'MATRIARCHE DES CUVES' },
   station: { lamp: new THREE.Color(0.55, 0.2, 1), scatter: [0.014, 0.014, 0.028], foes: { drone: 2, crawler: 3, warden: 2 }, bossName: 'SENTINELLE ALPHA' },
   nexus: { lamp: new THREE.Color(1, 0.1, 0.6), safe: new THREE.Color(0.8, 0.85, 1), scatter: [0.02, 0.008, 0.026], foes: { stalker: 3, warden: 2, crawler: 1 }, boss: 'titan' },
+  volta: { lamp: new THREE.Color(1, 0.72, 0.1), safe: new THREE.Color(0.5, 0.85, 1), scatter: [0.024, 0.02, 0.01], foes: { voltdrone: 4, warden: 2, crawler: 2 }, boss: 'tempest' },
+  ark: { lamp: new THREE.Color(0.25, 0.45, 1), safe: new THREE.Color(1, 0.85, 0.5), scatter: [0.006, 0.012, 0.036], foes: { eel: 4, stalker: 2, voltdrone: 1 }, boss: 'empress' },
 };
 interface DoorObj { a: Door; leaf: THREE.Object3D; col: Box; open: number; want: boolean; locked: boolean; mat: THREE.MeshStandardMaterial; pos: THREE.Vector3; link: string; }
 export interface Lamp { pos: THREE.Vector3; phase: number; kind: 'alarm' | 'steady' | 'bio' | 'core'; color: THREE.Color; power: number; }
@@ -198,7 +200,7 @@ export class Dungeon implements Nav {
           if (this.site.theme === 'temple') inv.add('core');
           inv.add('circuit', 2); inv.add('data', 3);
         } else {
-          for (let i = 0; i < 3; i++) { const k = rng.weighted<ItemId>({ gear: 3, circuit: 3, cell: 3, harpoon: 4, medkit: 2, crystal: 2, ingot: 3, relic: 1, ...(this.site.tier >= 3 ? { servo: 2, battery: 2 } : {}), ...(this.site.tier >= 4 ? { titanium: 3, shell: 2 } : {}), ...(this.site.tier >= 6 ? { alloy: 2, torp: 2 } : {}) }); inv.add(k, k === 'harpoon' ? 3 : k === 'titanium' ? 5 : k === 'ingot' ? 2 : 1); }
+          for (let i = 0; i < 3; i++) { const k = rng.weighted<ItemId>({ gear: 3, circuit: 3, cell: 3, harpoon: 4, medkit: 2, crystal: 2, ingot: 3, relic: 1, ...(this.site.tier >= 3 ? { servo: 2, battery: 2 } : {}), ...(this.site.tier >= 4 ? { titanium: 3, shell: 2 } : {}), ...(this.site.tier >= 6 ? { alloy: 2, torp: 2, coil: 2 } : {}), ...(this.site.tier >= 8 ? { volt: 3, supercell: 2 } : {}) }); inv.add(k, k === 'harpoon' ? 3 : k === 'titanium' ? 5 : k === 'ingot' ? 2 : 1); }
           inv.add('data', 1 + (this.state.level > 1 ? 1 : 0));
         }
       },

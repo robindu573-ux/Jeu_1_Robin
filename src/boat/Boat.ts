@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Game } from '../Game';
-import { model } from '../core/Assets';
+import { mats, model } from '../core/Assets';
+import { hullTexture } from './hull';
 import { box, ColliderSet } from '../core/Collision';
 import { clamp, damp } from '../core/util';
 import { Winch, zoneAt } from './fishing';
@@ -18,7 +19,9 @@ export class Boat {
   cabinLight = new THREE.Object3D();
 
   constructor(private g: Game, p: THREE.Vector3, yaw: number) {
-    this.group.add(model('boat'), this.wheel, this.drum, this.prop);
+    const body = model('boat'), skin: THREE.Mesh[] = []; body.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && m.material === mats.paint_navy) skin.push(m); });
+    g.ocean.uniforms.tHull.value = hullTexture(skin);
+    this.group.add(body, this.wheel, this.drum, this.prop);
     this.wheel.position.set(0, 1.5, -1.24); this.wheel.rotation.x = -0.35;
     this.drum.position.set(0, 0.86, 2.6); this.prop.position.set(0, -0.35, 4.15);
     this.group.rotation.order = 'YXZ';
@@ -60,7 +63,7 @@ export class Boat {
     for (const d of [-4.2, 0, 3.6]) {
       const x = s.pos.x + fx * -d, z = s.pos.z + fz * -d, h = g.terrain.height(x, z);
       if (h > -1.3) { const e = 1.5, nx = g.terrain.height(x + e, z) - g.terrain.height(x - e, z), nz = g.terrain.height(x, z + e) - g.terrain.height(x, z - e), l = Math.hypot(nx, nz) || 1; s.pos.x -= (nx / l) * dt * 5; s.pos.z -= (nz / l) * dt * 5; if (Math.abs(this.speed) > 2) { g.audio.play('thud'); g.player.shake = 0.6; } this.speed *= Math.exp(-5 * dt); }
-      const q = g.base.pushOut(x, z, 1.75);
+      const q = g.base.pushOut(x, z, 1.75) ?? g.relays.pushOut(x, z, 1.75);
       if (q) { s.pos.x += q.x; s.pos.z += q.z; if (Math.abs(this.speed) > 3) { g.audio.play('metal'); g.player.shake = 0.5; } this.speed *= Math.exp(-6 * dt); }
     }
     const R = Math.hypot(s.pos.x, s.pos.z);
@@ -74,6 +77,7 @@ export class Boat {
     this.vr += ((tr - this.roll) * 13 - this.vr * 4) * dt; this.roll += this.vr * dt;
     this.group.position.copy(s.pos); this.group.rotation.set(this.pitch, s.yaw, this.roll);
     this.wheel.rotation.z = this.rudder * 2.4; this.prop.rotation.z += this.speed * dt * 9;
+    this.group.updateMatrixWorld(); g.ocean.uniforms.uBoatInv.value.copy(this.group.matrixWorld).invert();
     g.ocean.uniforms.uBoat.value.set(s.pos.x, s.pos.z, s.yaw, Math.abs(this.speed));
     if (this.speed > 4 && (this.wakeT -= dt) < 0) {
       this.wakeT = 0.06;
