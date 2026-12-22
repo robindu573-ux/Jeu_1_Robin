@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { fishSkin, fishUV } from '../world/fish';
+import { iconCell } from '../ui/icons';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 const GROUPS = ['boat', 'weapons', 'base', 'dungeon', 'creatures', 'props', 'sites', 'gear', 'energy'];
@@ -8,7 +9,7 @@ const TEX = ['rust', 'paint', 'gunmetal', 'tread', 'wood', 'concrete', 'rock', '
 const models = new Map<string, THREE.Object3D>();
 export const mats: Record<string, THREE.Material> = {};
 export const maps: Record<string, { map: THREE.Texture; normalMap: THREE.Texture; orm: THREE.Texture }> = {};
-export const shared = { water: null as unknown as THREE.Texture, util: null as unknown as THREE.Texture };
+export const shared = { water: null as unknown as THREE.Texture, util: null as unknown as THREE.Texture, icons: null as unknown as THREE.Texture };
 export const kelpUniforms = { uTime: { value: 0 } };
 
 type Std = THREE.MeshStandardMaterialParameters & { ns?: number };
@@ -30,6 +31,13 @@ function buildMaterials() {
   (mats.temple as THREE.MeshStandardMaterial).normalScale.set(1.4, 1.4);
   const paints: Record<string, number> = { white: 0xf2f2ee, orange: 0xd9622b, teal: 0x3f7f80, yellow: 0xd9a52e, navy: 0x29496b, grey: 0x6f7c80 };
   for (const [k, c] of Object.entries(paints)) mats['paint_' + k] = pbr('paint', { color: c });
+  // armes : matières propres et serrées, sans la rouille des machines
+  const gun = (color: number, roughness: number, metalness: number, ns: number, o: THREE.MeshStandardMaterialParameters = {}) =>
+    new THREE.MeshStandardMaterial({ color, roughness, metalness, normalMap: maps.gunmetal.normalMap, normalScale: new THREE.Vector2(ns, ns), vertexColors: true, ...o });
+  mats.gun_dark = gun(0x3a4046, 0.42, 0.85, 0.35); mats.gun_edge = gun(0xb4bac0, 0.3, 1, 0.3); mats.gun_poly = gun(0x1a1d1f, 0.62, 0, 0.5);
+  mats.gun_white = gun(0xc6cac6, 0.4, 0.05, 0.22); mats.gun_orange = gun(0xc4481a, 0.42, 0.1, 0.22); mats.gun_yellow = gun(0xcf8f16, 0.42, 0.1, 0.22); mats.gun_teal = gun(0x2c6668, 0.5, 0.15, 0.4); mats.gun_navy = gun(0x24405c, 0.42, 0.25, 0.25);
+  mats.gun_glass = new THREE.MeshPhysicalMaterial({ color: 0x58b0d0, roughness: 0.05, transparent: true, opacity: 0.13, depthWrite: false, envMapIntensity: 1.4 });
+  mats.glove = pbr('rubber', { color: 0x8a9094, ns: 0.35 });
   mats.coral = pbr('coral', { color: 0xd98a72, side: THREE.DoubleSide });
   mats.glass = new THREE.MeshPhysicalMaterial({ color: 0x9fc4c8, roughness: 0.06, metalness: 0, transparent: true, opacity: 0.16, depthWrite: false, envMapIntensity: 1.6 });
   mats.solar = new THREE.MeshStandardMaterial({ color: 0x0a1836, roughness: 0.15, metalness: 0.7 });
@@ -86,6 +94,7 @@ export async function loadAssets(onProgress: (p: number) => void) {
     tex('water_normal').then((t) => (shared.water = t)),
     tex('util').then((t) => (shared.util = t)),
   ]);
+  shared.icons = await tl.loadAsync(base + 'icons.webp'); shared.icons.colorSpace = THREE.SRGBColorSpace;
   buildMaterials();
   const loader = new GLTFLoader();
   await Promise.all(GROUPS.map(async (g) => {
@@ -99,7 +108,7 @@ export async function loadAssets(onProgress: (p: number) => void) {
         if (!mat) console.warn('matériau inconnu', name);
         m.material = mat ?? mats.rust;
         if (name === 'fish') fishUV(m.geometry);
-        m.castShadow = name !== 'glass' && !name.startsWith('em_');
+        m.castShadow = name !== 'glass' && name !== 'gun_glass' && !name.startsWith('em_');
         m.receiveShadow = true;
       });
       o.position.set(0, 0, 0);
@@ -108,6 +117,16 @@ export async function loadAssets(onProgress: (p: number) => void) {
     tick(0);
   }));
   const deep = models.get('fish')!.clone(true); deep.name = 'rarefish'; deep.traverse((o) => { if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).material = fishSkin('abyssal'); }); models.set('rarefish', deep);
+}
+
+/** Pastille sombre portant une image de la planche d'icônes, pour l'afficher dans le monde. */
+const badges = new Map<string, THREE.Texture>();
+export function iconTexture(id: string) {
+  let t = badges.get(id); if (t) return t;
+  const c = document.createElement('canvas'), x = c.getContext('2d')!, img = shared.icons.image as HTMLImageElement, [u, v, w, h] = iconCell(id); c.width = c.height = 160;
+  x.fillStyle = 'rgba(8,15,19,.86)'; x.strokeStyle = '#f0a13a'; x.lineWidth = 5; x.beginPath(); x.arc(80, 80, 74, 0, 7); x.fill(); x.stroke();
+  x.drawImage(img, u * w * img.width, v * h * img.height, w * img.width, h * img.height, 26, 26, 108, 108);
+  t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; badges.set(id, t); return t;
 }
 
 export const modelNames = () => [...models.keys()];

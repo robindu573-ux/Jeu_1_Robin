@@ -10,7 +10,27 @@ OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "publ
 
 # taille d'une tuile de texture en mètres, par matériau
 TILE = {"rust": 2.4, "gunmetal": 1.0, "tread": 1.0, "wood": 1.6, "concrete": 4.0, "rock": 4.0,
-        "temple": 4.0, "rubber": .35, "skin": 1.6, "coral": 1.0, "paint": 3.0}
+        "temple": 4.0, "rubber": .35, "glove": .3, "skin": 1.6, "coral": 1.0, "paint": 3.0}
+
+
+# matières dont les arêtes laissent voir le métal
+WORN = ("gun_dark", "gun_white", "gun_orange", "gun_yellow", "gun_navy", "gun_teal")
+
+
+def fillet(pts, r, n=3):
+    """Arrondit les coins d'un polygone 2D ; r : rayon commun, ou un par point."""
+    out = []
+    for i, p in enumerate(pts):
+        a, b, c = Vector(pts[i - 1]), Vector(p), Vector(pts[(i + 1) % len(pts)])
+        q = r[i] if isinstance(r, (list, tuple)) else r
+        d, e = a - b, c - b
+        q = min(q, d.length * .45, e.length * .45)
+        if q < 1e-5:
+            out.append(tuple(b))
+            continue
+        s, t = b + d.normalized() * q, b + e.normalized() * q
+        out += [tuple((1 - k) ** 2 * s + 2 * k * (1 - k) * b + k * k * t) for k in [j / n for j in range(n + 1)]]
+    return out
 
 
 def mat(name):
@@ -27,12 +47,21 @@ class Part:
         self.xf = Matrix.Identity(4)
 
     # -- interne --
-    def _add(self, bm, material, m=None):
+    def _slot(self, material):
         if material not in self.mats:
             self.mats.append(material)
-        i = self.mats.index(material)
+        return self.mats.index(material)
+
+    def _add(self, bm, material, m=None, worn=()):
+        """worn : faces de chanfrein, mises à nu sur les pièces d'arme peintes."""
+        i = self._slot(material)
         for f in bm.faces:
             f.material_index = i
+        if material in WORN and worn:
+            j = self._slot("gun_edge")
+            for f in worn:
+                if f.is_valid:
+                    f.material_index = j
         bm.transform(self.xf @ (m or Matrix.Identity(4)))
         me = bpy.data.meshes.new("t")
         bm.to_mesh(me)
@@ -44,6 +73,7 @@ class Part:
     # -- primitives --
     def box(self, c, s, material, bevel=.015, rot=(0, 0, 0), div=None):
         bm = bmesh.new()
+        worn = ()
         bmesh.ops.create_cube(bm, size=1)
         bmesh.ops.scale(bm, vec=s, verts=bm.verts)
         if div:
@@ -56,19 +86,41 @@ class Part:
                     bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=co, plane_no=no)
         elif bevel:
             b = min(bevel, min(s) * .45)
-            bmesh.ops.bevel(bm, geom=bm.edges[:], offset=b, segments=2 if bevel > .03 else 1, affect="EDGES", profile=.6)
-        return self._add(bm, material, Matrix.Translation(c) @ Euler([math.radians(a) for a in rot]).to_matrix().to_4x4())
+            worn = bmesh.ops.bevel(bm, geom=bm.edges[:], offset=b, segments=2 if bevel > .03 else 1, affect="EDGES", profile=.6)["faces"]
+        return self._add(bm, material, Matrix.Translation(c) @ Euler([math.radians(a) for a in rot]).to_matrix().to_4x4(), worn)
+
+    def prof(self, pts, w, material, x=0.0, bevel=.0016, w2=None):
+        """Plaque découpée : contour (y, z) extrudé en largeur, arêtes chanfreinées. w2 : largeur en haut."""
+        bm = bmesh.new()
+        zs = [p[1] for p in pts]
+        lo, hi = min(zs), max(zs)
+        half = lambda z: (w if w2 is None else w + (w2 - w) * (z - lo) / (hi - lo)) / 2
+        a = [bm.verts.new((x - half(z), y, z)) for y, z in pts]
+        b = [bm.verts.new((x + half(z), y, z)) for y, z in pts]
+        bm.faces.new(a)
+        bm.faces.new(b[::-1])
+        for i in range(len(pts)):
+            j = (i + 1) % len(pts)
+            bm.faces.new((a[j], a[i], b[i], b[j]))
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        worn = ()
+        if bevel:
+            e = [e for e in bm.edges if e.calc_face_angle(0) > .45]
+            worn = bmesh.ops.bevel(bm, geom=e, offset=bevel, segments=1, affect="EDGES", profile=.5, clamp_overlap=True)["faces"]
+        bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 4])
+        return self._add(bm, material, None, worn)
 
     def cyl(self, a, b, r, material, r2=None, seg=16, bevel=0.0):
         a, b = Vector(a), Vector(b)
         bm = bmesh.new()
+        worn = ()
         L = (b - a).length
         bmesh.ops.create_cone(bm, cap_ends=True, segments=seg, radius1=r, radius2=r if r2 is None else r2, depth=L)
         if bevel:
             e = [e for e in bm.edges if len(e.link_faces) == 2 and any(len(f.verts) > 4 for f in e.link_faces)]
-            bmesh.ops.bevel(bm, geom=e, offset=bevel, segments=2, affect="EDGES", profile=.5)
+            worn = bmesh.ops.bevel(bm, geom=e, offset=bevel, segments=2, affect="EDGES", profile=.5)["faces"]
         q = Vector((0, 0, 1)).rotation_difference((b - a).normalized()).to_matrix().to_4x4()
-        return self._add(bm, material, Matrix.Translation((a + b) / 2) @ q)
+        return self._add(bm, material, Matrix.Translation((a + b) / 2) @ q, worn)
 
     def ring(self, c, axis, R, r, material, seg=24, sides=8):
         bm = bmesh.new()
@@ -215,6 +267,15 @@ class Part:
             bpy.ops.object.bake(type="AO", target="VERTEX_COLORS")
             for e in extra:
                 bpy.data.objects.remove(e)
+            # un sommet enfoui dans une autre pièce ressort noir et assombrit toute sa face : on prend ses voisins visibles
+            for p in me.polygons:
+                v = [ca.data[li].color[0] for li in p.loop_indices]
+                ok = [x for x in v if x > .03]
+                if len(ok) < len(v):
+                    fill = sum(ok) / len(ok) * .85 if ok else .62
+                    for li, x in zip(p.loop_indices, v):
+                        if x <= .03:
+                            ca.data[li].color = (fill, fill, fill, 1)
         else:
             for d in ca.data:
                 d.color = (1, 1, 1, 1)

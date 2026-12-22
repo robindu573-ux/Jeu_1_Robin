@@ -249,7 +249,7 @@ export class Game {
     const r = recipe(id);
     for (let k = 0; k < times; k++) {
       const lv = r.upgrade ? this.upgrades[r.upgrade] : 0;
-      if ((r.max && lv >= r.max) || (r.weapon && this.weapons.owned.has(r.weapon)) || recipeTier(r, lv) > this.tier || !this.inv.take(recipeCost(r, lv))) return;
+      if ((r.max && lv >= r.max) || (r.weapon && this.weapons.owned.has(r.weapon)) || (r.needs && !this.weapons.owned.has(r.needs)) || recipeTier(r, lv) > this.tier || !this.inv.take(recipeCost(r, lv))) return;
       if (r.gives) for (const [i, n] of entries(r.gives)) this.inv.add(i, n);
       if (r.upgrade) { this.upgrades[r.upgrade]++; this.ui.toast(`${r.name}${(r.max ?? 1) > 1 ? ` niveau ${lv + 1}` : ''}`, 'good', r.icon); if (r.upgrade === 'suit') this.player.hp += 50; }
       if (r.weapon) { this.weapons.owned.add(r.weapon); if (r.weapon !== 'arc') this.inv.add(r.weapon === 'scatter' ? 'shell' : 'torp', 3); this.ui.toast(`${r.name} : touche ${SLOTS.indexOf(r.weapon) + 1}`, 'good', r.icon); }
@@ -290,7 +290,7 @@ export class Game {
       at: !this.dungeon && (p.seat || p.grounded === this.boat.set) ? 'boat' : [r(q.x), r(q.y), r(q.z), r(p.yaw)], hp: Math.round(p.hp), kj: Math.round(b.factory.stored), off: [...b.factory.off], rel: [...this.relays.done], day: this.day, raid: this.raidNight,
       inv: this.inv.items, up: this.upgrades, tier: this.tier, con: this.contracts, own: [...this.weapons.owned], mag: this.weapons.mag, hour: this.sky.hour, goal: this.goal, flags: [...this.flags], stats: this.stats, col: this.pickups.collected,
       boat: [this.boat.pos.x, this.boat.pos.z, this.boat.yaw], tiles: [...b.tiles], sites: Object.fromEntries(SITES.map((s) => [s.id, { l: [...this.sites[s.id].looted], k: this.sites[s.id].key, c: this.sites[s.id].cleared, v: this.sites[s.id].level, w: this.sites[s.id].won }])),
-      mach: [...b.factory.grid.values()].map((m) => ({ y: m.type, x: m.x, z: m.z, d: m.dir, b: m.buf, f: m.filter, c: m.cores, h: m.hp, t: r(m.t) })),
+      mach: [...b.factory.grid.values()].map((m) => ({ y: m.type, x: m.x, z: m.z, d: m.dir, b: m.buf, f: m.filter, c: m.cores, h: m.hp, t: r(m.t), r: m.pick, o: m.out, i: m.item })),
     });
     if (ok) this.hasSave = true; this.saveOpts(); return ok;
   };
@@ -306,7 +306,7 @@ export class Game {
       const S = this.sites; this.tier = s.tier ?? (S.bunker.won ? 4 : S.wreck.won ? 3 : s.stats.built > 1 ? 2 : 1); this.contracts = s.con ?? [];
       for (const m of [...this.base.factory.grid.values()]) this.base.remove(m);
       this.base.tiles = new Set(s.tiles); this.base['rebuildDeck']();
-      for (const m of s.mach as { y: MachineType; x: number; z: number; d: Dir; b: Stock; f: ItemId; c: number; h: number; t?: number }[]) { const n = this.base.add(m.y, m.x, m.z, m.d); if (n) Object.assign(n, { buf: m.b, filter: m.f, cores: m.c, hp: m.h, t: m.t ?? 0 }); }
+      for (const m of s.mach as { y: MachineType; x: number; z: number; d: Dir; b: Stock; f: ItemId; c: number; h: number; t?: number; r?: ItemId | null; o?: ItemId[]; i?: ItemId | null }[]) { const n = this.base.add(m.y, m.x, m.z, m.d); if (n) Object.assign(n, { buf: m.b, filter: m.f, cores: m.c, hp: m.h, t: m.t ?? 0, pick: m.r ?? null, out: m.o ?? [], item: m.i ?? null }); }
       this.base.factory.stored = s.kj ?? 0; this.base.factory.off = new Set(s.off ?? []); this.relays.done = new Set(s.rel ?? []); this.at = s.at ?? null; this.hp0 = s.hp ?? 0; this.day = s.day ?? 0; this.raidNight = s.raid ?? -1;
       this.hasSave = true;
     } catch (e) { console.warn('sauvegarde illisible', e); }

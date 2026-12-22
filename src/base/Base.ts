@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import type { Game, Interactable } from '../Game';
-import { instanced, model, ownMaterial } from '../core/Assets';
+import { iconTexture, instanced, model, ownMaterial } from '../core/Assets';
 import { box, ColliderSet, type Box } from '../core/Collision';
 import { angleDiff, damp } from '../core/util';
 import { entries, itemIcon, ITEMS, type ItemId, type Stock } from '../items';
-import { ASSEMBLE, BEACON, cellKey, DIRS, Factory, FILTERS, FUEL, type Dir, type Machine, type MachineType } from './factory';
+import { BEACON, cellKey, DIRS, Factory, FUEL, SMELT, type Dir, type Machine, type MachineType } from './factory';
 import type { Target } from '../player/Combat';
 import type { Lamp } from '../dungeon/Dungeon';
 
@@ -14,8 +14,8 @@ export interface Build { id: BuildId; cat: BuildCat; name: string; cost: Stock; 
 export const BUILD: Build[] = [
   { cat: 'Production', id: 'conveyor', tier: 1, kw: 0, name: 'Convoyeur', cost: { scrap: 1 }, desc: 'Transporte les objets d’une machine à l’autre' },
   { cat: 'Production', id: 'collector', tier: 1, kw: -1, name: 'Filet collecteur', cost: { scrap: 4, plastic: 3 }, desc: 'Récupère ferraille, plastique et pièces mécaniques' },
-  { cat: 'Production', id: 'smelter', tier: 1, kw: -2, name: 'Fonderie', cost: { scrap: 6, gear: 1 }, desc: 'Ferraille → acier, plastique → polymère, pièces → circuits' },
-  { cat: 'Production', id: 'sorter', tier: 2, kw: -0.5, name: 'Trieur', cost: { ingot: 1, circuit: 1 }, desc: 'L’objet filtré va tout droit, le reste part sur les côtés' },
+  { cat: 'Production', id: 'smelter', tier: 1, kw: -2, name: 'Fonderie', cost: { scrap: 6, gear: 1 }, desc: 'Acier, polymère ou circuits : choisissez la recette avec E' },
+  { cat: 'Production', id: 'sorter', tier: 2, kw: -0.5, name: 'Trieur', cost: { ingot: 1, circuit: 1 }, desc: 'L’objet choisi va tout droit, le reste part sur les côtés' },
   { cat: 'Production', id: 'storage', tier: 1, kw: 0, name: 'Stockage', cost: { scrap: 4 }, desc: 'Reçoit la production, à vider avec E' },
   { cat: 'Production', id: 'farm', tier: 3, kw: -1, name: 'Ferme aquacole', cost: { polymer: 8, ingot: 4, fish: 2 }, desc: 'Élève un poisson toutes les 25 s' },
   { cat: 'Production', id: 'assembler', tier: 3, kw: -3, name: 'Assembleur', cost: { ingot: 10, circuit: 4, gear: 4 }, desc: 'Fabrique servomoteurs, batteries, bobines, alliages ou munitions' },
@@ -42,7 +42,7 @@ export const BUILD: Build[] = [
 ];
 export const BUILD_CATS = [...new Set(BUILD.map((b) => b.cat))];
 const S = 2, DECK = 1.15;
-interface View { m: Machine; g: THREE.Group; col: Box[]; spin?: THREE.Object3D; head?: THREE.Object3D; item?: THREE.Object3D; itemId?: ItemId; inter?: Interactable; target: Target; cd: number; lava?: THREE.MeshStandardMaterial; aim: number; bit?: THREE.Object3D; fish?: THREE.Object3D[]; scan: number; foe?: Target | null; lamp?: Lamp; dome?: THREE.Mesh; hit: number; beam?: THREE.Mesh; }
+interface View { m: Machine; g: THREE.Group; col: Box[]; spin?: THREE.Object3D; head?: THREE.Object3D; item?: THREE.Object3D; itemId?: ItemId; inter?: Interactable; target: Target; cd: number; lava?: THREE.MeshStandardMaterial; aim: number; bit?: THREE.Object3D; fish?: THREE.Object3D[]; holo?: THREE.Sprite; holoId?: string; scan: number; foe?: Target | null; lamp?: Lamp; dome?: THREE.Mesh; hit: number; beam?: THREE.Mesh; }
 
 export class Base {
   group = new THREE.Group(); set = new ColliderSet(); factory = new Factory();
@@ -122,11 +122,11 @@ export class Base {
     const ip = target.pos.clone();
     const label: Partial<Record<MachineType, () => string | null>> = {
       storage: () => { const n = Object.values(m.buf).reduce((a, b) => a + (b ?? 0), 0); return n ? `Vider le stockage (${n})` : null; },
-      sorter: () => `Filtre : ${ITEMS[m.filter].name} — changer`,
+      sorter: () => `Trieur : ${ITEMS[m.filter].name} — choisir`,
       generator: () => (g.inv.count('core') ? 'Insérer un cœur d’énergie (+12 kW)' : null),
-      smelter: () => (['scrap', 'plastic', 'gear'] as ItemId[]).some((k) => g.inv.count(k) && (m.buf[k] ?? 0) < 4) ? 'Charger la fonderie' : m.out.length ? 'Récupérer la production' : null,
+      smelter: () => `Fonderie : ${m.pick ? ITEMS[SMELT[m.pick]!.out].name : 'tout fondre'}${this.quick(m)}`,
+      assembler: () => `Assembleur : ${ITEMS[m.filter].name}${this.quick(m)}`,
     };
-    label.assembler = () => { const r = ASSEMBLE[m.filter]!, t = `${ITEMS[m.filter].name} · [G] autre recette`; return m.out.length ? `Récupérer ${m.out.length} × ${t}` : entries(r.in).some(([k, n]) => g.inv.count(k) && (m.buf[k] ?? 0) < n * 3) ? `Charger : ${t}` : `Assembleur : ${t}`; };
     const fuels = () => (Object.keys(FUEL) as ItemId[]).filter((k) => k !== 'rarefish' && g.inv.count(k) && (m.buf[k] ?? 0) < 10), left = () => Object.entries(m.buf).reduce((a, [k, n]) => a + n! * (FUEL[k as ItemId] ?? 0), m.t);
     label.bio = () => (fuels().length ? `Charger le biogénérateur (${Math.round(left())} s de combustible)` : `Biogénérateur : ${Math.round(left())} s de combustible — apportez poisson ou plastique`);
     label.charger = () => (this.factory.stored >= 40 ? `Faire une cellule plasma (40 kJ sur ${Math.floor(this.factory.stored)})` : 'Borne de recharge : réserve trop basse pour une cellule');
@@ -134,26 +134,34 @@ export class Base {
     label.rod = () => (m.buf.volt ? `Récupérer ${m.buf.volt} éclat${m.buf.volt > 1 ? 's' : ''} voltaïque${m.buf.volt > 1 ? 's' : ''}` : null);
     label.beacon = () => (m.t >= BEACON ? 'Le phare Hadal brille' : `Phare Hadal : ${(m.t / 1000).toFixed(1).replace('.', ',')} / ${BEACON / 1000} MJ — tableau électrique`);
     if (label[type]) {
-      v.inter = { pos: ip, r: 2.6, alt: type !== 'assembler' ? undefined : () => {
-        const l = (Object.keys(ASSEMBLE) as ItemId[]).filter((k) => ASSEMBLE[k]!.tier <= g.tier);
-        for (const [k, n] of entries(m.buf)) if (n) g.inv.add(k, n, true); m.buf = {};
-        m.filter = l[(l.indexOf(m.filter) + 1) % l.length]; g.audio.play('click');
-        g.ui.toast(`${ITEMS[m.filter].name} : ${entries(ASSEMBLE[m.filter]!.in).map(([k, n]) => `${n} ${ITEMS[k].name}`).join(' + ')}`, '', itemIcon(m.filter));
-      }, label: () => (this.building ? null : label[type]!()), use: () => {
+      v.inter = { pos: ip, r: 2.6, alt: type === 'assembler' || type === 'smelter' ? () => this.service(m) : undefined, label: () => (this.building ? null : label[type]!()), use: () => {
         if (type === 'bio') { for (const k of fuels()) while (g.inv.count(k) && (m.buf[k] ?? 0) < 10) { g.inv.take({ [k]: 1 }); m.buf[k] = (m.buf[k] ?? 0) + 1; } g.audio.play('click'); }
         if (type === 'charger') { if (this.factory.drain(40)) { g.inv.add('cell'); g.audio.play('zap', 0.5); } else g.audio.play('dry'); }
         if (type === 'accu' || type === 'beacon') g.ui.openInventory('power');
         if (type === 'rod' && m.buf.volt) { g.inv.add('volt', m.buf.volt); m.buf.volt = 0; g.audio.play('pickup'); }
         if (type === 'storage') { for (const [k, n] of Object.entries(m.buf)) if (n) g.inv.add(k as ItemId, n); m.buf = {}; g.audio.play('pickup'); }
-        if (type === 'assembler') { for (const k of m.out.splice(0)) g.inv.add(k); for (const [k, n] of entries(ASSEMBLE[m.filter]!.in)) while (g.inv.count(k) && (m.buf[k] ?? 0) < n * 3) { g.inv.take({ [k]: 1 }); m.buf[k] = (m.buf[k] ?? 0) + 1; } g.audio.play('click'); }
-        if (type === 'sorter') { m.filter = FILTERS[(FILTERS.indexOf(m.filter) + 1) % FILTERS.length]; g.audio.play('click'); }
+        if (type === 'assembler' || type === 'smelter' || type === 'sorter') g.ui.openMachine(m);
         if (type === 'generator' && g.inv.take({ core: 1 })) { m.cores++; g.audio.play('loot'); g.ui.toast('Générateur suralimenté', 'good'); }
-        if (type === 'smelter') { for (const k of ['scrap', 'plastic', 'gear'] as ItemId[]) while (g.inv.count(k) && (m.buf[k] ?? 0) < 4) { g.inv.take({ [k]: 1 }); m.buf[k] = (m.buf[k] ?? 0) + 1; } m.out.splice(0).forEach((k) => g.inv.add(k)); g.audio.play('click'); }
       } };
       g.interactables.push(v.inter);
     }
     g.combat.targets.add(target); this.views.set(m.id, v);
     return m;
+  }
+  /** Matières que le joueur porte et qui tiennent encore dans la machine. */
+  private room(m: Machine) { return entries(this.factory.needs(m)).map(([k, n]): [ItemId, number] => [k, Math.min(this.g.inv.count(k), n - (m.buf[k] ?? 0))]).filter(([, n]) => n > 0); }
+  canLoad(m: Machine) { return this.room(m).length > 0; }
+  private quick(m: Machine) { const a = m.out.length, b = this.canLoad(m); return a || b ? ` · [G] ${a && b ? 'récupérer et charger' : a ? `récupérer ${a} × ${ITEMS[m.out[0]].name}` : 'charger'}` : ''; }
+  loadMachine(m: Machine) { const l = this.room(m); for (const [k, n] of l) if (this.g.inv.take({ [k]: n })) m.buf[k] = (m.buf[k] ?? 0) + n; if (l.length) this.g.audio.play('click'); }
+  collect(m: Machine) { if (!m.out.length) return; for (const k of m.out.splice(0)) this.g.inv.add(k); this.g.audio.play('pickup'); }
+  /** Raccourci G : vider puis recharger sans ouvrir le panneau. */
+  service(m: Machine) { this.collect(m); this.loadMachine(m); }
+  setRecipe(m: Machine, key: ItemId | null) { for (const [k, n] of entries(this.factory.choose(m, key))) this.g.inv.add(k, n, true); this.g.audio.play('click'); }
+  /** Image flottante au-dessus de la machine : ce qu'elle fabrique ou trie. */
+  private holo(v: View, on: boolean) {
+    const m = v.m, id = !on ? '' : m.type === 'smelter' ? (m.pick ? SMELT[m.pick]!.out : '') : m.filter;
+    if (id !== (v.holoId ?? '')) { v.holo?.removeFromParent(); v.holo = undefined; v.holoId = id; if (id) { v.holo = new THREE.Sprite(new THREE.SpriteMaterial({ map: iconTexture(itemIcon(id as ItemId)), transparent: true, depthWrite: false })); v.holo.scale.setScalar(0.58); v.g.add(v.holo); } }
+    if (v.holo) { v.holo.position.y = (m.type === 'smelter' ? 3.2 : 2.3) + Math.sin(this.g.time * 1.6 + m.id) * 0.04; v.holo.material.opacity = m.active ? 1 : 0.6; }
   }
   remove(m: Machine) {
     const v = this.views.get(m.id); if (!v) return;
@@ -218,7 +226,7 @@ export class Base {
     const G = this.ghost!; G.visible = !!c;
     if (c) { G.position.set(c[0] * S, 0.02, c[1] * S); G.rotation.y = -this.dir * (Math.PI / 2); this.ghostMat.color.set(this.canPlace(b.id, ...c) && this.g.inv.has(b.cost) && b.tier <= this.g.tier ? 0x40ff90 : 0xff4030); }
     if (i.clicked & 1) this.place();
-    if (i.hit('KeyX') && c) { const m = this.factory.at(...c); if (m) { const cost = BUILD.find((q) => q.id === m.type)!.cost; for (const [k, n] of Object.entries(cost)) this.g.inv.add(k as ItemId, Math.ceil(n! / 2)); for (const [k, n] of Object.entries(m.buf)) if (n) this.g.inv.add(k as ItemId, n); this.remove(m); this.g.audio.play('build'); } }
+    if (i.hit('KeyX') && c) { const m = this.factory.at(...c); if (m) { const cost = BUILD.find((q) => q.id === m.type)!.cost; for (const [k, n] of Object.entries(cost)) this.g.inv.add(k as ItemId, Math.ceil(n! / 2)); for (const [k, n] of Object.entries(m.buf)) if (n) this.g.inv.add(k as ItemId, n); for (const k of m.out) this.g.inv.add(k); this.remove(m); this.g.audio.play('build'); } }
   }
 
   update(dt: number) {
@@ -248,6 +256,7 @@ export class Base {
       if (m.type === 'repair' && on && R > 0.25) for (const o of this.views.values()) if (o.m.hp < 100 && Math.hypot(o.m.x - m.x, o.m.z - m.z) < 7) { o.m.hp = Math.min(100, o.m.hp + dt * 4 * R); if (Math.random() < dt * 3) g.fx.emit(0, o.target.pos.clone().add(new THREE.Vector3(Math.random() - 0.5, 0.5, Math.random() - 0.5)), new THREE.Vector3(0, 0.8, 0), { life: 0.8, size: 0.12, color: [0.2, 1, 0.45], a: 0.8 }); }
       if (v.bit && m.active) { v.bit.rotation.y += dt * 9 * R; v.bit.position.y = 0.3 + Math.sin(g.time * 1.4 + m.id) * 0.22; }
       if (!near) continue;
+      if (m.type === 'smelter' || m.type === 'assembler' || m.type === 'sorter') this.holo(v, g.player.pos.distanceTo(v.target.pos) < 13);
       v.fish?.forEach((f, i) => { const a = g.time * (0.5 + i * 0.13) + i * 2.1; f.position.set(Math.cos(a) * 0.42, 0.75 + i * 0.16 + Math.sin(a * 1.7) * 0.05, Math.sin(a) * 0.42); f.rotation.y = -a + Math.PI; });
       if (m.type === 'smelter' && m.active && Math.random() < dt * 7) g.fx.emit(1, v.g.localToWorld(new THREE.Vector3(0.1, 2.75, -0.2)), new THREE.Vector3(0.3, 0.9, 0.1), { life: 2.4, size: 0.25, grow: 0.5, color: [0.16, 0.16, 0.17], a: 0.4 });
       // objet transporté

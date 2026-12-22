@@ -25,14 +25,16 @@ export function relayCost(r: Relay): Stock {
 }
 export const MAX_TIER = TIERS.length;
 
-export interface Upgrades { o2: number; suit: number; power: number; fins: number; armor: number; tool: number; engine: number; line: number; key: number; mastery: number; cap: number; dyn: number; shield: number; dash: number; sonar: number; }
-export const newUpgrades = (): Upgrades => ({ o2: 0, suit: 0, power: 0, fins: 0, armor: 0, tool: 0, engine: 0, line: 0, key: 0, mastery: 0, cap: 0, dyn: 0, shield: 0, dash: 0, sonar: 0 });
+export interface Upgrades { o2: number; suit: number; power: number; fins: number; armor: number; tool: number; engine: number; line: number; key: number; mastery: number; cap: number; dyn: number; shield: number; dash: number; sonar: number; harpoon: number; plasma: number; scatter: number; arc: number; torpedo: number; }
+export const newUpgrades = (): Upgrades => ({ o2: 0, suit: 0, power: 0, fins: 0, armor: 0, tool: 0, engine: 0, line: 0, key: 0, mastery: 0, cap: 0, dyn: 0, shield: 0, dash: 0, sonar: 0, harpoon: 0, plasma: 0, scatter: 0, arc: 0, torpedo: 0 });
 export type Category = 'Consommables' | 'Composants' | 'Équipement' | 'Énergie' | 'Armes' | 'Bateau';
 export interface Recipe {
   id: string; name: string; desc: string; icon: string; cat: Category; tier: number; cost: Stock;
   gives?: Stock; upgrade?: keyof Upgrades; weapon?: 'scatter' | 'torpedo' | 'arc';
   /** Niveaux : chacun demande `step` paliers de plus ; `costs` remplace cost × niveau. */
   max?: number; step?: number; costs?: Stock[]; icons?: string[];
+  /** Effet de chaque niveau, et arme à posséder d'abord. */
+  levels?: string[]; needs?: 'harpoon' | 'plasma' | 'scatter' | 'torpedo' | 'arc';
 }
 export const RECIPES: Recipe[] = [
   { id: 'harpoon', name: 'Harpons ×6', desc: 'Munitions du fusil pneumatique', icon: 'harpoon_bolt', cat: 'Consommables', tier: 1, cost: { ingot: 1 }, gives: { harpoon: 6 } },
@@ -59,6 +61,11 @@ export const RECIPES: Recipe[] = [
   { id: 'scatter', name: 'Canon à dispersion', desc: 'Huit plombs par tir, dévastateur de près', icon: 'scatter_gun', cat: 'Armes', tier: 4, cost: { titanium: 8, servo: 4, ingot: 10 }, weapon: 'scatter' },
   { id: 'arc', name: 'Projecteur d’arcs', desc: 'Foudre qui saute d’ennemi en ennemi ; tire sur votre énergie, sans munitions', icon: 'arc_gun', cat: 'Armes', tier: 5, cost: { coil: 10, battery: 6, titanium: 8 }, weapon: 'arc' },
   { id: 'torpedo', name: 'Lance-torpilles', desc: 'Explosion de zone, sur l’eau comme dessous', icon: 'torpedo_gun', cat: 'Armes', tier: 6, cost: { alloy: 12, battery: 6, servo: 8 }, weapon: 'torpedo' },
+  { id: 'mod_harpoon', name: 'Atelier : harpon', desc: '', levels: ['Recharge 35 % plus rapide', 'Le harpon traverse ses cibles', 'Pointe explosive : dégâts de zone à l’impact'], icon: 'harpoon_gun', cat: 'Armes', tier: 2, step: 1, cost: { ingot: 6, gear: 6 }, upgrade: 'harpoon', max: 3, needs: 'harpoon' },
+  { id: 'mod_plasma', name: 'Atelier : impulsion', desc: '', levels: ['Chargeur de 45 tirs', 'Dispersion et recul réduits de moitié', 'Bobines en surchauffe : +40 % de dégâts en tir continu'], icon: 'plasma_gun', cat: 'Armes', tier: 3, step: 1, cost: { circuit: 5, polymer: 5, crystal: 1 }, upgrade: 'plasma', max: 3, needs: 'plasma' },
+  { id: 'mod_scatter', name: 'Atelier : dispersion', desc: '', levels: ['Magasin de 9 cartouches', 'Gerbe resserrée de 40 %', 'Plombs incendiaires : brûlent 3 secondes'], icon: 'scatter_gun', cat: 'Armes', tier: 4, step: 1, cost: { titanium: 6, servo: 3, polymer: 4 }, upgrade: 'scatter', max: 3, needs: 'scatter' },
+  { id: 'mod_arc', name: 'Atelier : arcs', desc: '', levels: ['Consomme 30 % d’énergie en moins', 'La foudre touche cinq ennemis', 'Portée +40 %, dégâts +30 %'], icon: 'arc_gun', cat: 'Armes', tier: 5, step: 1, cost: { coil: 6, battery: 4, crystal: 2 }, upgrade: 'arc', max: 3, needs: 'arc' },
+  { id: 'mod_torpedo', name: 'Atelier : torpilles', desc: '', levels: ['Recharge 35 % plus rapide', 'Autoguidage vers l’ennemi le plus proche', 'Souffle élargi à 7 m, dégâts +30 %'], icon: 'torpedo_gun', cat: 'Armes', tier: 6, step: 1, cost: { alloy: 6, battery: 5, circuit: 8 }, upgrade: 'torpedo', max: 3, needs: 'torpedo' },
   { id: 'line', name: 'Câble renforcé', desc: 'Le treuil supporte plus longtemps la surtension', icon: 'e_line', cat: 'Bateau', tier: 2, step: 1, cost: { ingot: 4, polymer: 2 }, upgrade: 'line', max: 3 },
   { id: 'engine', name: 'Moteur gonflé', desc: '+25 % de vitesse du bateau', icon: 'e_engine', cat: 'Bateau', tier: 3, step: 1, cost: { servo: 3, ingot: 6 }, upgrade: 'engine', max: 3 },
   { id: 'key', name: 'Clé du Nexus', desc: 'Ouvre le sas du Nexus Noyé, 105 m de fond', icon: 'e_key', cat: 'Équipement', tier: 7, cost: { alloy: 20, battery: 15, relic: 5, core: 2 }, upgrade: 'key', max: 1 },

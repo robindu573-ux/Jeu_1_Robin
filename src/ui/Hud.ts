@@ -1,12 +1,11 @@
 import { exportCode, importCode, onDisk, toGitHub } from '../core/saves';
 import type { Game } from '../Game';
 import { BUILD, BUILD_CATS } from '../base/Base';
-import { BEACON, STORE, type MachineType } from '../base/factory';
+import { BEACON, FILTERS, makings, OUT_MAX, STORE, type Machine, type MachineType } from '../base/factory';
 import { entries, itemIcon, ITEMS, type Inventory, type ItemId, type Stock } from '../items';
 import { contractHave, MAX_TIER, RECIPES, recipeCost, recipeTier, TIERS, type Category, type Recipe } from '../progress';
 import { RELAYS, SITES, siteName } from '../world/layout';
 import { ico, iconSheet } from './icons';
-import { WEAPONS } from '../player/Weapons';
 import { clamp } from '../core/util';
 
 /** Pastilles illustrées « possédé / requis » ; le survol indique où trouver l'objet. */
@@ -24,12 +23,12 @@ export class Hud {
   private ctx: CanvasRenderingContext2D;
   private hitA = 0; private dirA = 0; private buildKey = ''; private lastToast = ''; private lastToastT = 0;
   private cache = new Map<string, string>();
-  private tab: Tab = 'craft'; private unlocked = 0; private invKey = ''; private held = false;
+  private tab: Tab = 'craft'; private unlocked = 0; private invKey = ''; private held = false; private machine: Machine | null = null;
 
   constructor(private g: Game, root: HTMLElement) {
     root.innerHTML = `
     <div class="hud" data-e="hud">
-      <div class="cross" data-e="cross"></div><div class="hit" data-e="hit"></div><div class="dmgdir" data-e="dir"></div>
+      <div class="cross" data-e="cross"><i></i><i></i><i></i><i></i></div><div class="hit" data-e="hit"></div><div class="dmgdir" data-e="dir"></div>
       <div class="prompt" data-e="prompt"><kbd>E</kbd><span data-e="ptxt"></span></div>
       <div class="goal"><div class="t">Objectif</div><div class="d" data-e="goal"></div></div>
       <div class="clock"><div data-e="clock"></div><div data-e="where"></div></div>
@@ -65,7 +64,7 @@ export class Hud {
     this.e.toasts.append(d); while (this.e.toasts.children.length > 5) this.e.toasts.firstChild!.remove();
     setTimeout(() => d.remove(), 3800);
   }
-  hitmarker(kill: boolean) { this.hitA = 1; this.e.hit.style.color = kill ? 'var(--red)' : 'var(--ink)'; }
+  hitmarker(kill: boolean) { if (kill || this.hitA < 0.6) this.g.audio.play(kill ? 'kill' : 'hit'); this.hitA = 1; this.e.hit.style.color = kill ? 'var(--red)' : 'var(--ink)'; }
   damageFrom(a: number) { this.dirA = 1; this.e.dir.style.transform = `rotate(${-a}rad)`; }
   boss(n: string | null, f = 1) { this.vis('boss', !!n); if (n) { this.txt('bname', n); this.e.bbar.style.transform = `scaleX(${f})`; } }
   fishing(i: FishInfo | null) {
@@ -93,9 +92,10 @@ export class Hud {
   }
 
   // ------------------------------------------------------------------ panneau Tab : soute, fabrication, recherche, contrats
-  openInventory(tab?: Tab) { if (tab) this.tab = tab; this.unlocked = 0; this.blocking = true; this.g.input.release(); this.e.inv.classList.add('on'); this.drawInv(true); }
+  openMachine(m: Machine) { this.openInventory(); this.machine = m; this.drawInv(true); }
+  openInventory(tab?: Tab) { this.machine = null; if (tab) this.tab = tab; this.unlocked = 0; this.blocking = true; this.g.input.release(); this.e.inv.classList.add('on'); this.drawInv(true); }
   /** silent : sans reprendre la souris (on passe à un autre menu). */
-  closeInventory(silent = false) { if (!this.blocking) return; this.blocking = false; this.e.inv.classList.remove('on'); if (!silent) void this.g.input.capture(); }
+  closeInventory(silent = false) { if (!this.blocking) return; this.blocking = false; this.machine = null; this.e.inv.classList.remove('on'); if (!silent) void this.g.input.capture(); }
   /** Un seul écouteur délégué : le contenu est redessiné quand la soute change. */
   private bindInv() {
     const p = this.e.inv, g = this.g;
@@ -106,6 +106,8 @@ export class Hud {
       if ('close' in d) return this.closeInventory();
       if ('ok' in d) this.unlocked = 0;
       if (d.tab) this.tab = d.tab as Tab;
+      const m = this.machine;
+      if (m) { if (d.make !== undefined) g.base.setRecipe(m, (d.make || null) as ItemId | null); if ('load' in d) g.base.loadMachine(m); if ('take' in d) g.base.collect(m); if ('all' in d) { let n = 0; for (const o of g.base.factory.grid.values()) if (o.type === m.type && o !== m) { g.base.setRecipe(o, m.type === 'smelter' ? m.pick : m.filter); n++; } this.toast(`Réglage copié sur ${n} machine${n > 1 ? 's' : ''}`, 'good'); } }
       if (d.craft) g.craft(d.craft, +(d.n ?? 1));
       if (d.use) g.consume(d.use as ItemId);
       if (d.claim) g.claim(+d.claim);
@@ -121,12 +123,14 @@ export class Hud {
   }
   /** Disponible, puis verrouillé (par palier), puis acquis. */
   private order(r: Recipe) { const g = this.g, lv = r.upgrade ? g.upgrades[r.upgrade] : 0, t = recipeTier(r, lv); return (r.max && lv >= r.max) || (r.weapon && g.weapons.owned.has(r.weapon)) ? 99 : t > g.tier ? t : 0; }
-  private rank(c: Category) { return Math.min(1, ...RECIPES.filter((r) => r.cat === c).map((r) => this.order(r))); }
+  /** L'atelier d'une arme n'apparaît qu'une fois l'arme obtenue. */
+  private known(r: Recipe) { return !r.needs || this.g.weapons.owned.has(r.needs); }
+  private rank(c: Category) { return Math.min(1, ...RECIPES.filter((r) => r.cat === c && this.known(r)).map((r) => this.order(r))); }
   private card(r: Recipe) {
     const g = this.g, inv = g.inv, lv = r.upgrade ? g.upgrades[r.upgrade] : 0, max = (!!r.max && lv >= r.max) || (!!r.weapon && g.weapons.owned.has(r.weapon));
     const need = recipeTier(r, lv), locked = !max && need > g.tier, c = recipeCost(r, lv), can = !max && !locked && inv.has(c), pips = r.max && r.max > 1 && r.max < 10;
     const five = r.gives && !locked && inv.has(Object.fromEntries(entries(c).map(([k, n]) => [k, n * 5])));
-    return `<div class="card ${locked ? 'lock' : ''} ${max ? 'max' : ''} ${can ? 'can' : ''}">${ico(r.icons?.[Math.min(lv, r.icons.length - 1)] ?? r.icon, 'xl')}<div class="tx"><strong>${r.name}</strong>${pips ? `<span class="pips" title="Niveau ${lv} sur ${r.max}">${Array.from({ length: r.max! }, (_, i) => `<i class="${i < lv ? 'on' : ''}"></i>`).join('')}</span>` : r.id === 'mastery' && lv ? `<em>niveau ${lv}</em>` : ''}<p>${r.desc}</p>
+    return `<div class="card ${locked ? 'lock' : ''} ${max ? 'max' : ''} ${can ? 'can' : ''}">${ico(r.icons?.[Math.min(lv, r.icons.length - 1)] ?? r.icon, 'xl')}<div class="tx"><strong>${r.name}</strong>${pips ? `<span class="pips" title="Niveau ${lv} sur ${r.max}">${Array.from({ length: r.max! }, (_, i) => `<i class="${i < lv ? 'on' : ''}"></i>`).join('')}</span>` : r.id === 'mastery' && lv ? `<em>niveau ${lv}</em>` : ''}<p>${r.levels ? r.levels[Math.min(lv, r.levels.length - 1)] : r.desc}</p>
       ${max ? '<p class="ok">Acquis</p>' : locked ? `<p class="need">${lv ? `Niveau ${lv + 1} au` : 'Se débloque au'} palier ${need} : ${TIERS[need - 1].name}</p>` : `<div class="row">${cost(c, inv)}<span class="act">${five ? `<button data-craft="${r.id}" data-n="5">×5</button>` : ''}<button data-craft="${r.id}" ${can ? '' : 'disabled'}>${r.upgrade && lv ? 'Améliorer' : 'Fabriquer'}</button></span></div>`}</div></div>`;
   }
   /** Tout ce que débloque un palier : machines, recettes, niveaux suivants. */
@@ -160,6 +164,30 @@ export class Hud {
       <h3>Bouées-relais : ${done}/${RELAYS.length} en ligne, +${g.relays.power} kW</h3><p class="lead">Réparez-les en mer (carrés bleus au sonar) : elles envoient leur courant à la base. Le réseau complet ajoute 30 kW.</p>
       <div class="rels">${RELAYS.map((r) => { const ok = g.relays.done.has(r.id), lock = r.tier > g.tier; return `<div class="rel ${ok ? 'on' : lock ? 'lock' : ''}">${ico('relay', 'lg')}<span><strong>Relais ${r.id + 1}</strong><br>${ok ? `+${r.kw} kW` : lock ? `Palier ${r.tier}` : `${Math.round(Math.hypot(r.x - g.player.pos.x, r.z - g.player.pos.z))} m · +${r.kw} kW`}</span></div>`; }).join('')}</div>`;
   }
+  // ------------------------------------------------------------------ panneau d'une machine : recette, stocks, production
+  private machineState(m: Machine): [string, string] {
+    const f = this.g.base.factory, l = makings(m.type), r = l.find((x) => x.key === (m.type === 'smelter' ? m.pick : m.filter));
+    if (f.off.has(m.type)) return ['Coupée au tableau électrique', 'warn'];
+    if (!f.ratio) return ['Pas de courant : construisez un houlomoteur', 'warn'];
+    if (m.item) return [f.ratio < 0.99 ? `En marche, ralentie à ${Math.round(f.ratio * 100)} % par manque de courant` : 'En marche', f.ratio < 0.99 ? 'warn' : 'ok'];
+    if (m.out.length >= OUT_MAX) return ['Sortie pleine : récupérez la production', 'warn'];
+    return [r ? `Attend ${entries(r.in).filter(([k, n]) => (m.buf[k] ?? 0) < n).map(([k, n]) => `${n - (m.buf[k] ?? 0)} × ${ITEMS[k].name}`).join(' et ')}` : 'Attend de la matière à fondre', ''];
+  }
+  private machineView(m: Machine) {
+    const g = this.g, inv = g.inv, smelt = m.type === 'smelter', cur = smelt ? m.pick : m.filter, l = makings(m.type), b = BUILD.find((x) => x.id === m.type)!, same = [...g.base.factory.grid.values()].filter((o) => o.type === m.type).length;
+    const copy = same > 1 ? `<button data-all>Copier ce réglage sur ${same > 2 ? `les ${same - 1} autres` : 'l’autre'}</button>` : '';
+    const head = (st: string, c: string) => `<header>${ico('m_' + m.type, 'xl')}<div><h2>${b.name}</h2><p class="${c}" role="status">${st}</p></div><button data-close class="x">Fermer (Tab)</button></header>`;
+    if (m.type === 'sorter') return `<div class="mach">${head(`${ITEMS[m.filter].name} va tout droit, le reste part sur les côtés`, '')}<div class="body"><h3>Objet à laisser passer</h3><div class="picks">${FILTERS.map((k) => `<button data-make="${k}" class="${k === cur ? 'on' : ''}" aria-pressed="${k === cur}">${ico(itemIcon(k), 'lg')}<span>${ITEMS[k].name}</span></button>`).join('')}</div>${copy}</div></div>`;
+    const run = m.item && l.find((r) => r.key === m.item), need = g.base.factory.needs(m), out: Stock = {}; for (const k of m.out) out[k] = (out[k] ?? 0) + 1;
+    const qty = (s: string, x: string, k: ItemId) => `<span class="chip" data-item="${k}" title="${ITEMS[k].name}">${ico(itemIcon(k))}<span>${s}<small>${x}</small></span></span>`;
+    const card = (key: string, ic: string, name: string, desc: string, c: Stock | null, tier = 1) => { const lock = tier > g.tier, on = (cur ?? '') === key; return `<button data-make="${key}" class="${on ? 'on' : ''}" aria-pressed="${on}" ${lock ? 'disabled' : ''}>${ico(ic, 'xl')}<span class="tx"><strong>${name}</strong><span>${lock ? `Palier ${tier} : ${TIERS[tier - 1].name}` : desc}</span>${c ? cost(c, inv) : ''}</span>${on ? '<em>Choisie</em>' : ''}</button>`; };
+    const sec = (v: number) => (v / g.base.factory.boost).toFixed(1).replace(/\.0$/, '').replace('.', ',');
+    return `<div class="mach">${head(...this.machineState(m))}<div class="flow"><div><span>Dans la machine</span><div class="chips">${entries(need).map(([k, n]) => qty('' + (m.buf[k] ?? 0), '/' + n, k)).join('')}</div><button data-load ${g.base.canLoad(m) ? '' : 'disabled'}>Charger depuis la soute</button></div>
+      <div class="mid"><span>${run ? ITEMS[run.out].name : 'À l’arrêt'}</span><div class="prog"><b data-prog></b></div></div>
+      <div><span>Production</span><div class="chips">${entries(out).map(([k, n]) => qty('' + n, '/' + OUT_MAX, k)).join('') || '<small>Rien pour l’instant</small>'}</div><button class="main" data-take ${m.out.length ? '' : 'disabled'}>Récupérer</button></div></div>
+      <div class="body"><h3>Recette</h3><div class="makes">${smelt ? card('', 'm_smelter', 'Tout fondre', 'Accepte ferraille, plastique et pièces, dans cet ordre', null) : ''}${l.map((r) => card(r.key, itemIcon(r.out), `${ITEMS[r.out].name}${r.n > 1 ? ` ×${r.n}` : ''}`, `${sec(r.time)} s · ${Math.round((60 * r.n * g.base.factory.boost) / r.time)} par minute`, r.in, r.tier)).join('')}</div>
+      <p class="lead">${smelt ? 'Avec une recette choisie, la fonderie refuse le reste : placez un trieur devant elle si son convoyeur transporte un mélange.' : 'Changer de recette rend les matières déjà chargées.'} Dehors, <kbd>G</kbd> récupère et recharge sans ouvrir ce panneau.</p>${copy}</div></div>`;
+  }
   private jobs() {
     const g = this.g;
     return `<p class="lead">Des équipages vous paient en fragments de données et en matériel rare. Trois contrats à la fois, sans limite de temps. Honorés : ${g.stats.contracts}.</p>${g.contracts.map((c, i) => {
@@ -171,19 +199,24 @@ export class Hud {
   private drawInv(top = false) {
     const g = this.g, inv = g.inv, own = entries(inv.items).filter(([, n]) => n > 0), old = this.e.inv.querySelector('.body')?.scrollTop ?? 0;
     this.invKey = this.stateKey();
+    if (this.machine) {
+      const p = this.e.inv, foc = (document.activeElement as HTMLElement | null)?.closest?.('.mach button') as HTMLElement | null, sel = foc && Object.keys(foc.dataset).map((k) => `[data-${k}${foc.dataset[k] ? `="${foc.dataset[k]}"` : ''}]`).join('');
+      p.innerHTML = this.machineView(this.machine); if (!top) p.querySelector('.body')!.scrollTop = old; if (sel) p.querySelector<HTMLElement>('.mach button' + sel)?.focus({ preventScroll: true }); this.machineProg(); return;
+    }
     if (this.unlocked) {
       const t = this.unlocked, sig = SITES.filter((s) => s.tier === t);
       this.e.inv.innerHTML = `<div class="unlock"><p>Palier ${t}</p><h2>${TIERS[t - 1].name}</h2><div class="uns">${this.unlocks(t)}</div>${sig.length ? `<p class="sig">Nouveau signal au sonar : ${sig.map((s) => `${s.name} (${-s.y} m)`).join(', ')}</p>` : ''}<button class="main" data-ok>Continuer</button></div>`;
       return;
     }
     const ready = g.contracts.filter((c) => g.contractDone(c)).length, order = Object.keys(ITEMS);
-    const body = this.tab === 'craft' ? [...CATS].sort((a, b) => this.rank(a) - this.rank(b)).map((c) => `<h3>${c}</h3><div class="cards">${RECIPES.filter((r) => r.cat === c).sort((a, b) => this.order(a) - this.order(b)).map((r) => this.card(r)).join('')}</div>`).join('') : this.tab === 'research' ? this.research() : this.tab === 'power' ? this.power() : this.jobs();
+    const body = this.tab === 'craft' ? [...CATS].sort((a, b) => this.rank(a) - this.rank(b)).map((c) => `<h3>${c}</h3><div class="cards">${RECIPES.filter((r) => r.cat === c && this.known(r)).sort((a, b) => this.order(a) - this.order(b)).map((r) => this.card(r)).join('')}</div>`).join('') : this.tab === 'research' ? this.research() : this.tab === 'power' ? this.power() : this.jobs();
     this.e.inv.innerHTML = `<div class="inv"><section class="hold"><h2>Soute</h2><div class="slots">${own.sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0])).map(([k, n]) => (ITEMS[k].use ? `<button class="slot" data-use="${k}" data-item="${k}" title="Utiliser ${ITEMS[k].use}">` : `<div class="slot" data-item="${k}">`) + `${ico(itemIcon(k))}<b>${n}</b><span>${ITEMS[k].name}</span>${ITEMS[k].use ? `<em>${ITEMS[k].use}</em></button>` : '</div>'}`).join('') || '<p class="lead">Vide. Les débris flottants autour de la base sont un bon début.</p>'}</div><div class="tip"><span>Survolez un objet pour savoir où le trouver.</span></div></section>
       <section class="work"><nav>${([['craft', 'Fabrication', ''], ['research', 'Recherche', g.canResearch() ? '!' : `${g.tier}/${MAX_TIER}`], ['power', 'Énergie', g.base.factory.ratio < 0.99 ? '!' : ''], ['jobs', 'Contrats', ready ? '' + ready : '']] as const).map(([k, n, b]) => `<button data-tab="${k}" class="${this.tab === k ? 'on' : ''}">${n}${b ? `<small class="${b.includes('/') ? '' : 'hot'}">${b}</small>` : ''}</button>`).join('')}<button data-close class="x">Fermer (Tab)</button></nav><div class="body">${body}</div></section></div>`;
     const el = this.e.inv.querySelector<HTMLElement>('.body')!, nx = el.querySelector<HTMLElement>('.tier.next');
     if (!top) el.scrollTop = old; else if (nx && g.tier > 1) el.scrollTop = nx.offsetTop - el.offsetTop - 8;
   }
-  private stateKey() { const g = this.g; const f = g.base.factory; return JSON.stringify([g.inv.items, g.stats, g.tier, this.tab === 'power' ? [Math.round(f.supply), Math.round(f.stored / 5), [...f.off], Math.round((g.base.beacon?.t ?? 0) / 100)] : 0, this.tab === 'jobs' ? Math.round(f.stored / 20) : 0]); }
+  private machineProg() { const m = this.machine!, b = this.e.inv.querySelector<HTMLElement>('[data-prog]'), r = m.item && makings(m.type).find((x) => x.key === m.item); if (b) b.style.transform = `scaleX(${r ? clamp(m.t / r.time, 0, 1) : 0})`; }
+  private stateKey() { const g = this.g, f = g.base.factory, m = this.machine; if (m) return JSON.stringify([m.buf, m.out, m.item, m.pick, m.filter, g.inv.items, g.tier, this.machineState(m)]); return JSON.stringify([g.inv.items, g.stats, g.tier, this.tab === 'power' ? [Math.round(f.supply), Math.round(f.stored / 5), [...f.off], Math.round((g.base.beacon?.t ?? 0) / 100)] : 0, this.tab === 'jobs' ? Math.round(f.stored / 20) : 0]); }
 
   /** La vidéo tourne derrière l'écran titre ; à l'ouverture du jeu, elle passe d'abord seule, en plein écran. */
   private film(on: boolean) {
@@ -242,7 +275,7 @@ export class Hud {
     m.innerHTML = `<div><h1>${T[0]}</h1><p class="sub">${T[1]}${matchMedia('(pointer: coarse)').matches ? '<br><br>Ce jeu se joue au clavier et à la souris, sur ordinateur.' : ''}</p><div class="b"><button class="main" data-go>${{ start: g.hasSave ? 'Continuer' : 'Prendre la mer', pause: 'Reprendre', dead: 'Se réveiller à la base', end: 'Continuer', light: 'Continuer' }[kind]}</button>${kind === 'start' ? (g.hasSave ? '<button data-new>Nouvelle partie</button>' : '') + '<button data-move>Transférer ma partie</button>' : '<button data-quit>Sauvegarder et retourner au menu</button>'}${kind === 'pause' ? '<button data-save>Sauvegarder</button>' : ''}</div><p class="note" data-note role="status">${note}</p><div class="move"></div>
       <div class="opts"><label for="q">Qualité</label><select id="q">${['Basse', 'Moyenne', 'Haute'].map((n, i) => `<option value="${i}" ${g.quality === i ? 'selected' : ''}>${n}</option>`).join('')}</select>
       <label for="v">Volume</label><input id="v" type="range" min="0" max="1" step=".05" value="${g.volume}"><label for="s">Sensibilité</label><input id="s" type="range" min=".0006" max=".005" step=".0001" value="${g.player?.sens ?? 0.0021}"></div>
-      <div class="keys">${([['ZQSD / WASD', 'se déplacer, piloter'], ['Souris', 'viser · clic : tirer · clic droit : épauler'], ['Espace / C', 'sauter, monter / descendre'], ['Maj', 'courir, nager vite, moteur à fond'], ['E', 'interagir'], ['R', 'recharger'], ['1 à 6 / molette', 'changer d’arme'], ['F', 'lampe torche'], ['B', 'construire · T : catégorie'], ['Tab', 'soute, fabrication, recherche, énergie, contrats'], ['G', 'changer la recette d’un assembleur'], ['V', 'sonar'], ['H', 'se soigner']]).map(([k, d]) => `<div><kbd>${k}</kbd><span>${d}</span></div>`).join('')}</div></div>`;
+      <div class="keys">${([['ZQSD / WASD', 'se déplacer, piloter'], ['Souris', 'viser · clic : tirer · clic droit : épauler'], ['Espace / C', 'sauter, monter / descendre'], ['Maj', 'courir, nager vite, moteur à fond'], ['E', 'interagir'], ['R', 'recharger'], ['1 à 6 / molette', 'changer d’arme'], ['F', 'lampe torche'], ['B', 'construire · T : catégorie'], ['Tab', 'soute, fabrication, recherche, énergie, contrats'], ['G', 'récupérer et recharger une machine'], ['V', 'sonar'], ['H', 'se soigner']]).map(([k, d]) => `<div><kbd>${k}</kbd><span>${d}</span></div>`).join('')}</div></div>`;
     m.querySelector<HTMLElement>('[data-go]')!.onclick = () => g.resume();
     const FAIL = 'Ce navigateur refuse d’enregistrer : la partie sera perdue si vous fermez la page.', say = m.querySelector<HTMLElement>('[data-note]')!;
     const sv = m.querySelector<HTMLElement>('[data-save]'), qt = m.querySelector<HTMLElement>('[data-quit]');
@@ -257,12 +290,15 @@ export class Hud {
   }
 
   update(dt: number, prompt: string | null) {
-    const g = this.g, p = g.player, w = g.weapons, d = WEAPONS[w.current];
+    const g = this.g, p = g.player, w = g.weapons, d = w.def;
     this.vis('prompt', !!prompt, 'flex'); if (prompt) this.txt('ptxt', prompt);
     this.hitA = Math.max(0, this.hitA - dt * 5); this.dirA = Math.max(0, this.dirA - dt * 1.4); this.e.hit.style.opacity = '' + this.hitA; this.e.dir.style.opacity = '' + this.dirA;
-    this.e.cross.style.opacity = p.aim > 0.5 && w.current === 'harpoon' ? '0' : '.85';
+    // réticule : s'écarte avec la dispersion, disparaît quand on épaule une arme à viseur
+    const sight = w.current !== 'knife' && w.current !== 'arc'; this.e.cross.style.opacity = '' + (sight ? 0.9 * (1 - clamp(p.aim * 1.8, 0, 1)) : 0.9);
+    this.e.cross.style.setProperty('--g', `${(sight && !p.seat ? 5 + w.spread * 420 + Math.hypot(p.vel.x, p.vel.z) * 0.7 : 0).toFixed(1)}px`); this.e.cross.classList.toggle('dot', !sight || !!p.seat);
     const bar = (k: string, v: number, m: number, low: number) => { this.e[k + 'b'].style.transform = `scaleX(${clamp(v / m, 0, 1)})`; this.txt(k + 't', '' + Math.ceil(v)); this.e[k].classList.toggle('low', v / m < low); };
     bar('hp', p.hp, p.maxHp, 0.25); bar('o2', p.o2, p.maxO2, 0.25); bar('en', p.energy, p.maxEnergy, 0.1);
+    if (this.machine && this.blocking) { if (g.base.factory.at(this.machine.x, this.machine.z) !== this.machine) this.closeInventory(); else this.machineProg(); }
     if (this.blocking && !this.held && !this.unlocked && this.stateKey() !== this.invKey) this.drawInv();
     this.txt('wname', d.name); this.txt('wpic', ico(d.icon));
     this.txt('ammo', d.ammo ? `${w.mag[w.current]}<small> / ${g.inv.count(d.ammo)}</small>` : w.current === 'arc' ? `${Math.floor(p.energy)}<small> énergie</small>` : '<small>Corps à corps</small>');

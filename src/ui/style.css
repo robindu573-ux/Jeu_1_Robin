@@ -9,7 +9,9 @@ html, body { height: 100%; overflow: hidden; background: #05090b; color: var(--i
 #ui { position: fixed; inset: 0; pointer-events: none; }
 .hud { position: absolute; inset: 0; opacity: 0; transition: opacity .4s; text-shadow: 0 0 2px rgba(0, 0, 0, .8), 0 1px 5px rgba(0, 0, 0, .7); }
 .hud.on { opacity: 1; }
-.cross { position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px; border-radius: 50%; background: var(--ink); box-shadow: 0 0 3px #000; transition: opacity .15s; }
+.cross { --g: 6px; position: absolute; left: 50%; top: 50%; width: 3px; height: 3px; margin: -1.5px; border-radius: 50%; background: var(--ink); box-shadow: 0 0 3px #000; }
+.cross i { position: absolute; left: 0; top: 0; width: 3px; height: 9px; margin-top: -3px; background: var(--ink); box-shadow: 0 0 2px rgba(0, 0, 0, .8); } .cross.dot i { display: none; }
+.cross i:nth-child(1) { transform: translateY(calc(-3px - var(--g))); } .cross i:nth-child(2) { transform: translateY(calc(3px + var(--g))); } .cross i:nth-child(3) { transform: rotate(90deg) translateY(calc(3px + var(--g))); } .cross i:nth-child(4) { transform: rotate(-90deg) translateY(calc(3px + var(--g))); }
 .hit { position: absolute; left: 50%; top: 50%; width: 26px; height: 26px; margin: -13px; opacity: 0; transform: rotate(45deg);
   background: linear-gradient(currentColor, currentColor) 50% 0/2px 7px, linear-gradient(currentColor, currentColor) 50% 100%/2px 7px, linear-gradient(currentColor, currentColor) 0 50%/7px 2px, linear-gradient(currentColor, currentColor) 100% 50%/7px 2px; background-repeat: no-repeat; }
 .dmgdir { position: absolute; left: 50%; top: 50%; width: 300px; height: 300px; margin: -150px; opacity: 0; }
@@ -104,3 +106,11 @@ b.plus { color: var(--green); } b.minus { color: #ff8a7a; } .pwc { margin-bottom
 .skip { position: absolute; inset: 0; display: none; padding: 0; border: 0; background: none; pointer-events: auto; cursor: pointer; } .skip.on { display: block; } .skip:hover { background: none; }
 .skip span { position: absolute; right: 32px; bottom: 28px; font-size: 18px; color: var(--ink); text-shadow: 0 1px 6px #000; animation: hint 1s 1.5s both; } @keyframes hint { from { opacity: 0; } }
 .move { display: none; max-width: 520px; margin: -6px 0 24px; padding: 14px 16px; background: var(--panel); font-size: 17px; } .move.on { display: grid; gap: 10px; justify-items: start; } .move textarea { width: 100%; padding: 8px 10px; resize: vertical; color: var(--ink); background: rgba(0, 0, 0, .4); border: 1px solid var(--line); font: 14px/1.4 ui-monospace, Consolas, monospace; user-select: text; } .move .note { margin: 0; }
+
+/* panneau d'une machine */
+.mach { width: min(1040px, 94vw); max-height: 92vh; display: flex; flex-direction: column; gap: 14px; } .mach .body { min-height: 0; overflow: auto; flex: 1; padding: 0 6px 4px 2px; } .mach h3 { margin-top: 0; }
+.mach header { display: flex; align-items: center; gap: 14px; } .mach header h2 { margin: 0; } .mach header p { font-size: 18px; color: var(--dim); } .mach header p.ok { color: var(--green); } .mach header p.warn { color: var(--amber); } .mach header .x { margin-left: auto; }
+.flow { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 22px; padding: 14px 16px; background: rgba(255, 255, 255, .05); } .flow > div { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; } .flow > div > span { font-size: 15px; color: var(--dim); } .flow .chips { min-height: 40px; align-items: center; } .flow button { margin-top: auto; } .flow .mid { justify-content: center; align-items: stretch; text-align: center; }
+.makes { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 6px; margin-bottom: 14px; } .makes button { display: flex; align-items: center; gap: 12px; text-align: left; padding: 8px 12px 8px 8px; } .makes .tx { flex: 1; min-width: 0; display: grid; gap: 3px; } .makes strong { font-size: 19px; } .makes .tx > span { font-size: 15px; font-weight: 500; color: var(--dim); } .makes em { font-style: normal; font-size: 15px; color: var(--amber); }
+.makes button.on, .picks button.on { border-color: var(--amber); background: rgba(240, 161, 58, .14); } .picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 6px; margin-bottom: 14px; } .picks button { display: grid; justify-items: center; gap: 4px; padding: 8px 6px; font-size: 15px; }
+@media (max-width: 760px) { .flow { grid-template-columns: 1fr; gap: 12px; } }

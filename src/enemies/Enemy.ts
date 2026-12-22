@@ -11,12 +11,12 @@ type Shape = 'drone' | 'sentinel' | 'angler' | 'crawler' | 'eel';
 export interface Threat { hp: number; dmg: number; }
 interface Conf { shape: Shape; tint?: number; name: string; hp: number; r: number; speed: number; detect: number; dmg: number; move: 'fly' | 'swim' | 'walk'; scale: number; keep: number; loot: [ItemId, number][]; boss?: boolean; /** Énergie arrachée au joueur à chaque morsure ou tir. */ volt?: number; }
 export const CONF: Record<EnemyKind, Conf> = {
-  drone: { shape: 'drone', name: 'Drone corrompu', hp: 46, r: 0.5, speed: 3.6, detect: 17, dmg: 7, move: 'fly', scale: 1, keep: 6, loot: [['scrap', 0.7], ['gear', 0.4], ['cell', 0.35], ['data', 0.08]] },
+  drone: { shape: 'drone', tint: 0x9d998e, name: 'Drone corrompu', hp: 46, r: 0.5, speed: 3.6, detect: 17, dmg: 7, move: 'fly', scale: 1, keep: 6, loot: [['scrap', 0.7], ['gear', 0.4], ['cell', 0.35], ['data', 0.08]] },
   angler: { shape: 'angler', name: 'Baudroie abyssale', hp: 62, r: 0.62, speed: 3.9, detect: 13, dmg: 15, move: 'swim', scale: 1, keep: 0, loot: [['rarefish', 0.35], ['crystal', 0.4], ['fish', 0.6]] },
   crawler: { shape: 'crawler', name: 'Rampant', hp: 52, r: 0.58, speed: 3.3, detect: 12, dmg: 13, move: 'walk', scale: 1, keep: 0, loot: [['crystal', 0.3], ['fish', 0.5], ['harpoon', 0.4]] },
   stalker: { shape: 'angler', tint: 0x6a5a9a, name: 'Traqueur des fosses', hp: 130, r: 0.85, speed: 5, detect: 16, dmg: 20, move: 'swim', scale: 1.45, keep: 0, loot: [['rarefish', 0.6], ['crystal', 0.5], ['data', 0.3]] },
   warden: { shape: 'sentinel', tint: 0x4a6a9a, name: 'Gardien blindé', hp: 170, r: 0.72, speed: 2.8, detect: 20, dmg: 10, move: 'fly', scale: 0.52, keep: 8, loot: [['servo', 0.6], ['circuit', 0.6], ['data', 0.4], ['cell', 0.5]] },
-  sentinel: { shape: 'sentinel', name: 'SENTINELLE HADAL', hp: 620, r: 1.35, speed: 3.0, detect: 40, dmg: 11, move: 'fly', scale: 1, keep: 9, loot: [['circuit', 1], ['circuit', 1], ['gear', 1]], boss: true },
+  sentinel: { shape: 'sentinel', tint: 0xa39f94, name: 'SENTINELLE HADAL', hp: 620, r: 1.35, speed: 3.0, detect: 40, dmg: 11, move: 'fly', scale: 1, keep: 9, loot: [['circuit', 1], ['circuit', 1], ['gear', 1]], boss: true },
   leviathan: { shape: 'angler', tint: 0x9a5a62, name: 'LÉVIATHAN', hp: 720, r: 1.75, speed: 5.2, detect: 40, dmg: 26, move: 'swim', scale: 2.8, keep: 0, loot: [['rarefish', 1], ['crystal', 1], ['crystal', 1]], boss: true },
   titan: { shape: 'sentinel', tint: 0x7a4a9a, name: 'CŒUR DU NEXUS', hp: 1050, r: 1.9, speed: 3.2, detect: 45, dmg: 13, move: 'fly', scale: 1.4, keep: 10, loot: [['core', 1], ['relic', 1], ['alloy', 1]], boss: true },
   eel: { shape: 'eel', volt: 30, name: 'Anguille voltaïque', hp: 95, r: 0.6, speed: 5.4, detect: 15, dmg: 14, move: 'swim', scale: 1, keep: 0, loot: [['volt', 0.55], ['rarefish', 0.3], ['crystal', 0.25]] },
@@ -66,7 +66,7 @@ export class Enemy implements Target {
       const t = (this.parts.tail = model('angler_tail')); t.position.set(0, 0, 0.8);
       G.add(j, t);
     }
-    this.skin = ownMaterial(G, this.mech ? 'paint_white' : 'skin');
+    this.skin = ownMaterial(G, this.mech ? 'gun_white' : 'skin');
     if (this.c.tint) this.skin.color.set(this.c.tint);
     G.scale.setScalar(this.c.scale); G.rotation.order = 'YXZ';
     g.scene.add(G);

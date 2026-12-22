@@ -8,7 +8,11 @@ export const DIRS: [number, number][] = [[0, -1], [1, 0], [0, 1], [-1, 0]];
 export interface Machine {
   id: number; type: MachineType; x: number; z: number; dir: Dir; hp: number;
   item: ItemId | null; t: number; from: Dir; buf: Stock; out: ItemId[]; filter: ItemId; cores: number; active: boolean;
+  /** Fonderie : seule matière acceptée ; null = tout fondre dans l'ordre d'arrivée. */
+  pick: ItemId | null;
 }
+/** Une recette vue par le panneau de machine ; `key` est ce qu'on choisit. */
+export interface Making { key: ItemId; out: ItemId; in: Stock; n: number; time: number; tier: number; }
 export const POWER: Record<MachineType, number> = { conveyor: 0, collector: 1, sorter: 0.5, smelter: 2, storage: 0, generator: -6, turret: 1.5, assembler: 3, drill: 3, farm: 1, repair: 2, railgun: 4, hub: 2, fusion: -40, solar: -5, wind: -12, accu: 0, bio: -10, thermo: -18, rod: 0, tesla: 3, charger: 1, shield: 5, singularity: -120, beacon: 0, lamp: 0.5 };
 /** Réserve de courant (kJ) apportée par une machine. */
 export const STORE: Partial<Record<MachineType, number>> = { accu: 600, rod: 300 };
@@ -25,6 +29,12 @@ export const ASSEMBLE: Partial<Record<ItemId, { in: Stock; n: number; time: numb
   coil: { in: { circuit: 1, ingot: 1 }, n: 1, time: 6, tier: 4 }, supercell: { in: { battery: 2, coil: 1, crystal: 1 }, n: 1, time: 14, tier: 6 },
   harpoon: { in: { ingot: 1 }, n: 6, time: 5, tier: 3 }, cell: { in: { circuit: 1, polymer: 1 }, n: 3, time: 6, tier: 3 }, shell: { in: { ingot: 1, polymer: 1 }, n: 3, time: 6, tier: 4 },
 };
+/** Recettes proposées par un type de machine. */
+export const makings = (t: MachineType): Making[] => t === 'smelter'
+  ? Object.entries(SMELT).map(([k, r]) => ({ key: k as ItemId, out: r!.out, in: { [k]: r!.n }, n: 1, time: r!.time, tier: 1 }))
+  : t === 'assembler' ? Object.entries(ASSEMBLE).map(([k, r]) => ({ key: k as ItemId, out: k as ItemId, in: r!.in, n: r!.n, time: r!.time, tier: r!.tier })) : [];
+/** Produits finis gardés dans la machine avant qu'elle s'arrête, et lots qu'on peut charger d'avance à la main. */
+export const OUT_MAX = 12, BATCHES = 10;
 export const FILTERS: ItemId[] = ['scrap', 'plastic', 'gear', 'ingot', 'polymer', 'circuit', 'titanium', 'crystal', 'servo', 'battery', 'alloy', 'coil', 'supercell', 'fish'];
 const BELT = 1.6, COLLECT = 6, DRILL = 9, FARM = 25;
 export const cellKey = (x: number, z: number) => `${x},${z}`;
@@ -47,7 +57,7 @@ export class Factory {
   at(x: number, z: number) { return this.grid.get(cellKey(x, z)); }
   place(type: MachineType, x: number, z: number, dir: Dir): Machine | null {
     if (this.at(x, z)) return null;
-    const m: Machine = { id: this.nid++, type, x, z, dir, hp: 100, item: null, t: 0, from: ((dir + 2) % 4) as Dir, buf: {}, out: [], filter: type === 'assembler' ? 'servo' : 'scrap', cores: 0, active: false };
+    const m: Machine = { id: this.nid++, type, x, z, dir, hp: 100, item: null, t: 0, from: ((dir + 2) % 4) as Dir, buf: {}, out: [], filter: type === 'assembler' ? 'servo' : 'scrap', cores: 0, active: false, pick: null };
     this.grid.set(cellKey(x, z), m);
     return m;
   }
@@ -61,7 +71,7 @@ export class Factory {
         if (m.item || (m.type === 'conveyor' && from === m.dir)) return false;
         m.item = it; m.t = 0; m.from = from; return true;
       case 'smelter':
-        if (!SMELT[it] || (m.buf[it] ?? 0) >= 4 || from === m.dir) return false;
+        if (!SMELT[it] || (m.pick && m.pick !== it) || (m.buf[it] ?? 0) >= 4 || from === m.dir) return false;
         m.buf[it] = (m.buf[it] ?? 0) + 1; return true;
       case 'bio': if (!FUEL[it] || (m.buf[it] ?? 0) >= 10) return false; m.buf[it] = (m.buf[it] ?? 0) + 1; return true;
       case 'assembler': {
@@ -72,6 +82,18 @@ export class Factory {
       case 'hub': case 'storage': if (m.type === 'hub' && !this.ratio) return false; m.buf[it] = (m.buf[it] ?? 0) + 1; return true;
       default: return false;
     }
+  }
+  /** Matières acceptées par une machine de production, avec la quantité maximale chargeable à la main. */
+  needs(m: Machine): Stock {
+    const l = m.type === 'smelter' ? makings('smelter').filter((r) => !m.pick || r.key === m.pick) : makings(m.type).filter((r) => r.key === m.filter);
+    return Object.assign({}, ...l.map((r) => Object.fromEntries(Object.entries(r.in).map(([k, n]) => [k, n! * BATCHES]))));
+  }
+  /** Change la recette ; rend les matières qui ne servent plus. */
+  choose(m: Machine, key: ItemId | null): Stock {
+    if (m.type === 'smelter') m.pick = key; else if (key) m.filter = key;
+    const keep = this.needs(m), back: Stock = {};
+    if (m.type !== 'sorter') for (const k of Object.keys(m.buf) as ItemId[]) if (!(k in keep)) { if (m.buf[k]) back[k] = m.buf[k]; delete m.buf[k]; }
+    return back;
   }
   private push(m: Machine, d: Dir, it: ItemId) {
     const [dx, dz] = DIRS[d];
@@ -141,15 +163,15 @@ export class Factory {
         case 'assembler': {
           if (m.out.length && this.push(m, m.dir, m.out[0])) m.out.shift();
           const r = ASSEMBLE[m.filter];
-          if (r && !m.item && m.out.length < 6 && Object.entries(r.in).every(([k, n]) => (m.buf[k as ItemId] ?? 0) >= n!)) { for (const [k, n] of Object.entries(r.in)) m.buf[k as ItemId]! -= n!; m.item = m.filter; m.t = 0; }
+          if (r && !m.item && m.out.length < OUT_MAX && Object.entries(r.in).every(([k, n]) => (m.buf[k as ItemId] ?? 0) >= n!)) { for (const [k, n] of Object.entries(r.in)) m.buf[k as ItemId]! -= n!; m.item = m.filter; m.t = 0; }
           m.active = !!m.item && this.ratio > 0;
           if (m.item) { const q = ASSEMBLE[m.item]!; m.t += e; if (m.t >= q.time) { for (let i = 0; i < q.n; i++) m.out.push(m.item); m.item = null; m.t = 0; } }
           break;
         }
         case 'smelter': {
           if (m.out.length && this.push(m, m.dir, m.out[0])) m.out.shift();
-          if (!m.item && m.out.length < 3) for (const k in SMELT) {
-            const id = k as ItemId, r = SMELT[id]!;
+          if (!m.item && m.out.length < OUT_MAX) for (const k in SMELT) {
+            const id = k as ItemId, r = SMELT[id]!; if (m.pick && m.pick !== id) continue;
             if ((m.buf[id] ?? 0) >= r.n) { m.buf[id]! -= r.n; m.item = id; m.t = 0; break; }
           }
           m.active = !!m.item && this.ratio > 0;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BEACON, Factory, type MachineType, type Dir } from '../src/base/factory';
+import { BEACON, Factory, makings, type MachineType, type Dir } from '../src/base/factory';
 import { bfs, DIR4, generate } from '../src/dungeon/generate';
 import { Winch } from '../src/boat/fishing';
 import { ITEMS, type ItemId } from '../src/items';
@@ -46,6 +46,17 @@ describe('usine', () => {
     const f = line([['fusion', 9, 9, 0], ['assembler', 0, 0, 1], ['hub', 1, 0, 0]]), a = f.at(0, 0)!;
     for (let i = 0; i < 3; i++) { expect(f.accept(a, 'gear', 3)).toBe(true); expect(f.accept(a, 'ingot', 3)).toBe(true); } expect(f.accept(a, 'gear', 3)).toBe(false); expect(f.accept(a, 'scrap', 3)).toBe(false);
     run(f, 20); expect(f.at(1, 0)!.buf.servo).toBe(3); expect(a.buf).toEqual({ gear: 0, ingot: 0 });
+  });
+  it('la fonderie suit la recette choisie et rend le reste', () => {
+    const f = line([['generator', 5, 5, 0], ['smelter', 0, 0, 1]]), m = f.at(0, 0)!; m.buf = { scrap: 4, plastic: 3, gear: 5 };
+    expect(f.choose(m, 'gear')).toEqual({ scrap: 4, plastic: 3 }); expect(m.buf).toEqual({ gear: 5 }); expect(f.accept(m, 'scrap', 3)).toBe(false); expect(f.needs(m)).toEqual({ gear: 10 });
+    run(f, 40); expect(m.out).toEqual(['circuit', 'circuit', 'circuit', 'circuit', 'circuit']);
+    expect(f.choose(m, null)).toEqual({}); expect(f.accept(m, 'scrap', 3)).toBe(true); expect(Object.keys(f.needs(m)).sort()).toEqual(['gear', 'plastic', 'scrap']);
+  });
+  it('l’assembleur rend les matières quand on change de recette', () => {
+    const f = line([['assembler', 0, 0, 1]]), m = f.at(0, 0)!; m.buf = { gear: 2, ingot: 3 };
+    expect(f.choose(m, 'coil')).toEqual({ gear: 2 }); expect(m.filter).toBe('coil'); expect(m.buf).toEqual({ ingot: 3 });
+    for (const t of ['smelter', 'assembler'] as const) for (const r of makings(t)) { expect(hasIcon(ITEMS[r.out].icon ?? ITEMS[r.out].model)).toBe(true); expect(r.time).toBeGreaterThan(0); }
   });
   it('foreuse et ferme produisent', () => { const f = line([['fusion', 9, 9, 0], ['drill', 0, 0, 1], ['storage', 1, 0, 0], ['farm', 0, 3, 1], ['storage', 1, 3, 0]]); run(f, 60); expect(f.at(1, 0)!.buf.titanium).toBe(6); expect(f.at(1, 3)!.buf.fish).toBe(2); });
   it('le trieur sépare', () => {

@@ -70,6 +70,8 @@ export class AudioSys {
       case 'harpoon': b(0.35, 5200, 300, 0.9 * v); t(0.18, 170, 45, 0.8 * v); b(0.5, 7000, 2500, 0.18 * v, 'highpass', 1, 0.05); break;
       case 'plasma': t(0.16, 1500, 160, 0.32 * v, 'sawtooth'); t(0.1, 2600, 500, 0.18 * v, 'square'); b(0.1, 4000, 600, 0.3 * v); break;
       case 'bolt': t(0.2, 900, 130, 0.22 * v, 'sawtooth'); break;
+      case 'hit': t(0.05, 2100, 1700, 0.1 * v, 'triangle'); break;
+      case 'kill': t(0.07, 1500, 1500, 0.13 * v, 'triangle'); t(0.12, 2250, 2200, 0.12 * v, 'triangle', 0.06); break;
       case 'knife': b(0.16, 1200, 5200, 0.35 * v, 'bandpass', 2); break;
       case 'stab': b(0.12, 1400, 200, 0.6 * v); t(0.1, 200, 70, 0.4 * v); break;
       case 'metal': t(0.25, 1900, 1750, 0.14 * v, 'triangle'); t(0.18, 3130, 2900, 0.08 * v); b(0.05, 6000, 2000, 0.4 * v); break;

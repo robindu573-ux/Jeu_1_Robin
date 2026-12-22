@@ -25,7 +25,7 @@ npm run dev
 | B, puis T | construire, changer de catégorie |
 | Tab, V, H | panneau (soute, fabrication, recherche, énergie, contrats), sonar, se soigner |
 | Échap | pause : sauvegarder, retourner au menu principal |
-| G | changer la recette d'un assembleur |
+| G | récupérer la production d'une fonderie ou d'un assembleur et le recharger |
 
 ## Progression
 
