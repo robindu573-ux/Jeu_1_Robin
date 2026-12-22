@@ -165,11 +165,11 @@ scenarios.energie = async (p) => p.evaluate(() => {
   g.save(); return { kw: +F.supply.toFixed(1), kj: Math.round(F.stored) };
 });
 scenarios.cinematique = async (p) => {
-  const on = (q) => p.waitForFunction(q, null, { timeout: 25000 }), film = p.url().replace('?test', '?test&film');
-  await p.goto(film); await on(() => { const v = document.querySelector('.film'); return v.classList.contains('on') && v.currentTime > 0.3 && document.querySelector('.menu').classList.contains('away') && document.querySelector('.skip').classList.contains('on'); });
+  const on = (q) => p.waitForFunction(q, null, { timeout: 25000 }), film = p.url().replace('?test', '?test&film'), go = async () => { await p.goto(film); await p.waitForFunction('window.game', null, { timeout: 60000 }); };
+  await go(); await on(() => { const v = document.querySelector('.film'); return v.classList.contains('on') && v.currentTime > 0.3 && document.querySelector('.menu').classList.contains('away') && document.querySelector('.skip').classList.contains('on'); });
   await p.keyboard.press('Space'); await on(() => !document.querySelector('.menu').classList.contains('away') && window.game.paused); // une touche passe, sans lancer la partie
-  await p.goto(film); await on(() => document.querySelector('.film').currentTime > 0.2); await p.click('.skip'); await on(() => !document.querySelector('.menu').classList.contains('away'));
-  await p.goto(film); await on(() => document.querySelector('.film').currentTime > 0.2); await p.evaluate(() => { const v = document.querySelector('.film'); v.currentTime = v.duration - 0.3; }); // la fin mène au menu, et la vidéo tourne derrière
+  await go(); await on(() => document.querySelector('.film').currentTime > 0.2); await p.click('.skip'); await on(() => !document.querySelector('.menu').classList.contains('away'));
+  await go(); await on(() => document.querySelector('.film').currentTime > 0.2); await p.evaluate(() => { const v = document.querySelector('.film'); v.currentTime = v.duration - 0.3; }); // la fin mène au menu, et la vidéo tourne derrière
   await on(() => { const v = document.querySelector('.film'); return !document.querySelector('.menu').classList.contains('away') && v.loop && !v.paused; });
   await p.click('[data-go]', { timeout: 15000 }); await on(() => { const v = document.querySelector('.film'); return v.paused && !v.classList.contains('on') && !window.game.paused; });
   return p.evaluate(() => +document.querySelector('.film').duration.toFixed(1));

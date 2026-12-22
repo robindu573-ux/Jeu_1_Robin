@@ -200,7 +200,7 @@ export class Hud {
     const v = this.e.film as HTMLVideoElement; if (seen || !v.src || v.error) return;
     v.loop = false; v.currentTime = 0; this.e.menu.classList.add('away'); this.e.skip.classList.add('on');
     this.e.skip.onclick = () => this.endOpening(); addEventListener('keydown', this.skipKey);
-    setTimeout(() => { if (v.currentTime < 0.05) this.endOpening(); }, 6000); // connexion trop lente : on n'attend pas
+    v.classList.add('on'); setTimeout(() => { if (v.currentTime < 0.05) { v.classList.remove('on'); this.endOpening(); } }, 10000); // connexion trop lente : on n'attend pas
   }
   private skipKey = (e: KeyboardEvent) => { if (!e.ctrlKey && !e.altKey && !e.metaKey && !/^F\d/.test(e.key)) { e.preventDefault(); this.endOpening(); } };
   private endOpening() {
@@ -228,7 +228,7 @@ export class Hud {
     setTimeout(() => toGitHub().then(() => say('Partie sauvegardée dans le dossier « sauvegarde » et sur GitHub.'), (e) => { console.warn('GitHub', e.message); say('Partie sauvegardée dans le dossier « sauvegarde ». GitHub n’a pas répondu : nouvel essai à la prochaine sauvegarde.'); }), 300);
   }
   /** Vrai quand la vidéo cache entièrement la 3D : inutile de la calculer. */
-  get filming() { const v = this.e.film as HTMLVideoElement; return v.classList.contains('on') && !v.paused && v.currentTime > 1.2; }
+  get filming() { const v = this.e.film as HTMLVideoElement; return this.e.skip.classList.contains('on') || v.classList.contains('on') && !v.paused && v.currentTime > 1.2; }
   menu(kind: 'start' | 'pause' | 'dead' | 'end' | 'light' | null, note = '') {
     const m = this.e.menu, g = this.g; m.classList.toggle('on', !!kind); this.e.hud.classList.toggle('on', !kind); this.film(kind === 'start');
     if (!kind) return;

@@ -59,7 +59,7 @@ if (args.includes('--join')) {
   const inp = list.flatMap((id) => ['-framerate', '' + FPS, '-i', `${out}/${id}/%04d.jpg`]); let f = list.map((_, i) => `[${i}:v]settb=1/${FPS},format=yuv420p[v${i}];`).join(''), at = 0, last = 'v0';
   for (let i = 1; i < list.length; i++) { at += DUR[all.indexOf(list[i - 1])] - X; f += `[${last}][v${i}]xfade=transition=fade:duration=${X}:offset=${at.toFixed(3)}[x${i}];`; last = 'x' + i; }
   const total = at + DUR[all.indexOf(list.at(-1))]; f += `[${last}]fade=t=in:d=0.6,fade=t=out:st=${(total - 0.7).toFixed(2)}:d=0.7[o]`;
-  execFileSync('ffmpeg', ['-y', '-loglevel', 'error', ...inp, '-filter_complex', f, '-map', '[o]', '-c:v', 'libvpx-vp9', '-crf', '33', '-b:v', '0', '-row-mt', '1', '-threads', '4', '-cpu-used', '3', '-pix_fmt', 'yuv420p', '-an', 'public/assets/intro.webm']); process.exit(0);
+  execFileSync('ffmpeg', ['-y', '-loglevel', 'error', ...inp, '-filter_complex', f, '-map', '[o]', '-c:v', 'libvpx-vp9', '-crf', '38', '-b:v', '0', '-row-mt', '1', '-threads', '4', '-cpu-used', '3', '-pix_fmt', 'yuv420p', '-an', 'public/assets/intro.webm']); process.exit(0);
 }
 const srv = await createServer({ server: { port: 0, watch: null, hmr: false }, logLevel: 'error' }); await srv.listen(); const url = `http://localhost:${srv.httpServer.address().port}/?test`;
 const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
